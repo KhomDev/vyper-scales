@@ -1,5 +1,3 @@
-"""Cross-contract seam coverage checker."""
-
 from .analyzer import analyze
 from .manifest import load_manifest
 

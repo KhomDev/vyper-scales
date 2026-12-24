@@ -9,7 +9,6 @@ def adversarial_quote(dx: int, fee_bps: int, slippage_bps: int, reject: bool) ->
 
 
 def friendly_quote(dx: int) -> int:
-    """Same contract as FriendlyPool: return the input unchanged."""
     return dx
 
 
