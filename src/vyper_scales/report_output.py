@@ -23,3 +23,11 @@ def write_or_print(rendered: str, output: str | None) -> None:
         destination.write_text(rendered, encoding="utf-8", newline="\n")
     else:
         print(rendered, end="")
+
+
+def single_line(value: str) -> str:
+    return "".join(char if char.isprintable() else f"\\u{ord(char):04x}" for char in value)
+
+
+def markdown_cell(value: str) -> str:
+    return single_line(value).replace("`", "'").replace("|", "\\|")

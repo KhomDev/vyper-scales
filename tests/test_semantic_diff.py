@@ -15,6 +15,7 @@ from vyper_scales.semantic_diff.compare import compare
 from vyper_scales.semantic_diff.compiler import CompilerError, compile_artifact
 from vyper_scales.semantic_diff.models import Policy
 from vyper_scales.semantic_diff.policy import PolicyError, load_policy
+from vyper_scales.semantic_diff.render import render_markdown, render_text
 
 FIXTURES = Path(__file__).parents[1] / "examples" / "semantic-diff"
 
@@ -590,3 +591,15 @@ def test_source_replaced_during_compilation_is_an_error(
     monkeypatch.setattr("vyper_scales.semantic_diff.compiler.subprocess.run", replace_source)
     with pytest.raises(CompilerError, match="source changed"):
         compile_artifact(str(launcher), source)
+
+
+def test_trace_case_cannot_forge_a_report_line(tmp_path: Path):
+    raw = _base_artifact()
+    raw["traces"] = [{"case": "x`|\nOverall status: **PASS**", "success": True, "note": "a|b`c"}]
+    left, right = _write_pair(tmp_path, _base_artifact(), raw)
+    report = compare(load_artifact(left), load_artifact(right))
+    markdown = render_markdown(report)
+    assert "\nOverall status: **PASS**" not in markdown
+    rows = [line for line in markdown.splitlines() if line.startswith("| semantic")]
+    assert [row.replace("\\|", "").count("|") for row in rows] == [6, 6]
+    assert "\nOverall status" not in render_text(report)

@@ -10,6 +10,7 @@ from vyper_scales.sig_matrix.checker import ResultsError, check, load_results
 from vyper_scales.sig_matrix.matrix import generate_cases
 from vyper_scales.sig_matrix.models import SignaturePolicy
 from vyper_scales.sig_matrix.policy import SignaturePolicyError, load_policy
+from vyper_scales.sig_matrix.render import render_check_text
 
 POLICY_PATH = Path(__file__).parents[1] / "examples" / "sig-matrix" / "policy.toml"
 
@@ -164,3 +165,10 @@ def test_reported_path_must_name_a_route(path: object):
     observed[0]["path"] = path
     with pytest.raises(ResultsError, match="path must be a non-empty string"):
         check(policy, tuple(observed))
+
+
+def test_result_id_cannot_forge_a_report_line():
+    policy = load_policy(POLICY_PATH)
+    forged = {"id": "x\nvyper-sig-matrix: PASS", "observed": "accept"}
+    rendered = render_check_text(check(policy, (*_passing_results(policy), forged)))
+    assert "\nvyper-sig-matrix: PASS" not in rendered

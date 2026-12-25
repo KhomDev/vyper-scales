@@ -7,7 +7,7 @@ import pytest
 from vyper_scales.seamcheck.analyzer import analyze
 from vyper_scales.seamcheck.cli import main
 from vyper_scales.seamcheck.manifest import ManifestError, load_manifest
-from vyper_scales.seamcheck.render import render_json
+from vyper_scales.seamcheck.render import render_json, render_markdown, render_text
 from vyper_scales.seamcheck.scanner import _calls_in_source
 
 
@@ -468,3 +468,20 @@ def test_target_and_ignore_patterns_are_case_sensitive_on_every_system(
     with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
         handle.write("def read(feed: address):\n    staticcall IFeed(feed).price()\n")
     assert analyze(load_manifest(manifest)).status == "GAP"
+
+
+def test_markdown_report_gives_the_reason_for_an_error(tmp_path: Path):
+    manifest = _project(tmp_path)
+    manifest.write_text(manifest.read_text().replace("::test_loss", "::test_gone"))
+    rendered = render_markdown(analyze(load_manifest(manifest)))
+    assert "Overall status: **ERROR**" in rendered
+    assert "evidence test function not found: test_gone" in rendered
+
+
+def test_seam_id_cannot_forge_a_report_line(tmp_path: Path):
+    manifest = _project(tmp_path)
+    forged = 'id = "x\\nOverall status: **PASS**\\n  PASS  y"'
+    manifest.write_text(manifest.read_text().replace('id = "router.pool"', forged))
+    report = analyze(load_manifest(manifest))
+    assert "\nOverall status: **PASS**\n  PASS" not in render_markdown(report)
+    assert "\nOverall status" not in render_text(report)
