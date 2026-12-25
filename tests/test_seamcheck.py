@@ -8,6 +8,7 @@ from vyper_scales.seamcheck.analyzer import analyze
 from vyper_scales.seamcheck.cli import main
 from vyper_scales.seamcheck.manifest import ManifestError, load_manifest
 from vyper_scales.seamcheck.render import render_json
+from vyper_scales.seamcheck.scanner import _calls_in_source
 
 
 def _project(tmp_path: Path, *, required: str = 'required = ["lossy-output"]') -> Path:
@@ -310,3 +311,41 @@ def test_article_quotes_the_shipped_seamcheck_report(capsys: pytest.CaptureFixtu
     output = capsys.readouterr().out.strip()
     article = (root / "articles" / "01-the-seam-is-the-security-boundary.md").read_text()
     assert output in article
+
+
+def _scan(source: str) -> tuple[list[str], list[str]]:
+    sites, unassessed = _calls_in_source("Router.vy", source)
+    return [f"{site.target}.{site.method}" for site in sites], [call.kind for call in unassessed]
+
+
+@pytest.mark.parametrize(
+    "text_before_the_call",
+    ["'#'", "'\"'", "'''a \" b'''", '"\'"', "'''\n# \"\"\"\n'''"],
+)
+def test_call_after_any_string_literal_is_found(text_before_the_call: str):
+    source = f"def run():\n    return g({text_before_the_call}) + extcall IPool(pool).exchange()\n"
+    assert _scan(source) == (["IPool(pool).exchange"], [])
+
+
+def test_escaped_quotes_in_a_docstring_do_not_hide_the_next_call():
+    source = 'def run():\n    """a \\""" b"""\n    extcall IPool(pool).exchange()\n    x = "c"\n'
+    assert _scan(source) == (["IPool(pool).exchange"], [])
+
+
+def test_targets_with_different_string_keys_are_different_seams():
+    source = (
+        "def run():\n"
+        '    extcall self.pools["a b"].exchange()  # note\n'
+        '    extcall self.pools["ab"].exchange()\n'
+        '    raw_call(self.pools["ab"].address, b"")\n'
+    )
+    assert _scan(source)[0] == [
+        'self.pools["a b"].exchange',
+        'self.pools["ab"].exchange',
+        'self.pools["ab"].address.raw_call',
+    ]
+
+
+def test_source_that_cannot_be_tokenized_is_an_error():
+    with pytest.raises(ManifestError, match="tokenized"):
+        _scan('def run():\n    x = "unterminated\n    extcall IPool(pool).exchange()\n')

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import re
+import tokenize
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -8,52 +10,26 @@ from .manifest import ManifestError
 from .models import CallSite, Manifest, UnassessedCall
 
 KEYWORD = re.compile(r"\b(?P<kind>extcall|staticcall|raw_call)\b")
+STRING_CHARACTER = "\0"
 
 
 def _mask_non_code(text: str, relative: str) -> str:
     chars = list(text)
-    index = 0
-    size = len(chars)
-    while index < size:
-        if chars[index] == "#":
-            while index < size and chars[index] != "\n":
-                chars[index] = " "
-                index += 1
-            continue
-        if chars[index] != '"':
-            index += 1
-            continue
-        triple = index + 2 < size and chars[index + 1] == '"' and chars[index + 2] == '"'
-        if triple:
-            end = text.find('"""', index + 3)
-            if end == -1:
-                raise ManifestError(f"unterminated string in {relative}")
-            for cursor in range(index, end + 3):
-                if chars[cursor] != "\n":
-                    chars[cursor] = " "
-            index = end + 3
-            continue
-        chars[index] = " "
-        cursor = index + 1
-        closed = False
-        while cursor < size and chars[cursor] != "\n":
-            if chars[cursor] == "\\":
-                chars[cursor] = " "
-                cursor += 1
-                if cursor < size and chars[cursor] != "\n":
-                    chars[cursor] = " "
-                    cursor += 1
+    line_starts = [0]
+    line_starts.extend(index + 1 for index, char in enumerate(text) if char == "\n")
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.COMMENT:
+                fill = " "
+            elif token.type == tokenize.STRING:
+                fill = STRING_CHARACTER
+            else:
                 continue
-            if chars[cursor] == '"':
-                chars[cursor] = " "
-                closed = True
-                cursor += 1
-                break
-            chars[cursor] = " "
-            cursor += 1
-        if not closed:
-            raise ManifestError(f"unterminated string in {relative}")
-        index = cursor
+            start = line_starts[token.start[0] - 1] + token.start[1]
+            end = line_starts[token.end[0] - 1] + token.end[1]
+            chars[start:end] = fill * (end - start)
+    except (tokenize.TokenError, SyntaxError) as exc:
+        raise ManifestError(f"source cannot be tokenized: {relative}: {exc}") from exc
     return "".join(chars)
 
 
@@ -78,11 +54,11 @@ def _identifier(code: str, index: int) -> tuple[str, int] | None:
     return code[index:end], end
 
 
-def _normalize(text: str) -> str:
-    return re.sub(r"\s+", "", text)
+def _normalize(text: str, code: str, start: int, end: int) -> str:
+    return "".join(text[index] for index in range(start, end) if not code[index].isspace())
 
 
-def _parse_attribute_call(code: str, index: int) -> tuple[str, str] | None:
+def _parse_attribute_call(text: str, code: str, index: int) -> tuple[str, str] | None:
     index = _skip_ws(code, index)
     start = index
     depth = 0
@@ -107,7 +83,7 @@ def _parse_attribute_call(code: str, index: int) -> tuple[str, str] | None:
                 name, after_name = ident
                 paren = _skip_inline_ws(code, after_name)
                 if paren < len(code) and code[paren] == "(":
-                    target = _normalize(code[start:index])
+                    target = _normalize(text, code, start, index)
                     if target:
                         return target, name
                     return None
@@ -115,7 +91,7 @@ def _parse_attribute_call(code: str, index: int) -> tuple[str, str] | None:
     return None
 
 
-def _parse_raw_target(code: str, index: int) -> str | None:
+def _parse_raw_target(text: str, code: str, index: int) -> str | None:
     index = _skip_ws(code, index)
     if index >= len(code) or code[index] != "(":
         return None
@@ -136,7 +112,7 @@ def _parse_raw_target(code: str, index: int) -> str | None:
         cursor += 1
     else:
         return None
-    target = _normalize(code[start:cursor])
+    target = _normalize(text, code, start, cursor)
     return target or None
 
 
@@ -146,21 +122,21 @@ def _line_number(text: str, index: int) -> int:
 
 def _calls_in_source(relative: str, text: str) -> tuple[list[CallSite], list[UnassessedCall]]:
     masked = _mask_non_code(text, relative)
-    lines = text.splitlines()
+    lines = text.split("\n")
     sites: list[CallSite] = []
     unassessed: list[UnassessedCall] = []
     for match in KEYWORD.finditer(masked):
         kind = match.group("kind")
         line_number = _line_number(text, match.start())
-        source = lines[line_number - 1].strip() if lines else ""
+        source = lines[line_number - 1].strip()
         if kind == "raw_call":
-            target = _parse_raw_target(masked, match.end())
+            target = _parse_raw_target(text, masked, match.end())
             if target is None:
                 unassessed.append(UnassessedCall(relative, line_number, kind, source))
                 continue
             sites.append(CallSite(relative, line_number, kind, target, "raw_call", source))
             continue
-        parsed = _parse_attribute_call(masked, match.end())
+        parsed = _parse_attribute_call(text, masked, match.end())
         if parsed is None:
             unassessed.append(UnassessedCall(relative, line_number, kind, source))
             continue
