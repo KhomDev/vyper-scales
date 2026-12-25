@@ -621,3 +621,13 @@ def test_types_with_fields_the_layout_does_not_show_are_named(tmp_path: Path):
     left, right = _write_pair(tmp_path, left_raw, right_raw)
     notes = compare(load_artifact(left), load_artifact(right)).notes
     assert any(note.endswith("not detected: Account, Flags") for note in notes)
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_values_that_are_not_json_are_an_error(tmp_path: Path, constant: str):
+    raw = _base_artifact()
+    raw["traces"][0]["state"]["value"] = float(constant)
+    path = tmp_path / "constant.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="is not valid JSON"):
+        load_artifact(path)
