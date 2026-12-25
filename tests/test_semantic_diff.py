@@ -278,7 +278,7 @@ def test_settings_dict_is_part_of_compiler_metadata(tmp_path: Path):
             "abi": [],
             "method_identifiers": {},
             "layout": {},
-            "bytecode_runtime": "0x",
+            "bytecode_runtime": "0x00",
             "settings_dict": {"evm_version": "prague", "experimental_codegen": False},
         },
     }
@@ -393,3 +393,31 @@ def test_raw_vyper_combined_json_is_accepted(tmp_path: Path):
     artifact = load_artifact(path)
     assert artifact.compiler["version"] == "0.4.3"
     assert artifact.bytecode_runtime == "0x00"
+
+
+@pytest.mark.parametrize("bytecode", ["", "0x", "0x0", "not compiled", {"bytecode": ""}])
+def test_runtime_bytecode_without_code_is_an_error(tmp_path: Path, bytecode: object):
+    raw = _base_artifact()
+    raw["contract"]["bytecode_runtime"] = bytecode
+    path = tmp_path / "empty.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ArtifactError, match="non-empty hexadecimal"):
+        load_artifact(path)
+
+
+@pytest.mark.parametrize("version", [0, 2, "1", None])
+def test_other_schema_versions_are_an_error(tmp_path: Path, version: object):
+    raw = _base_artifact()
+    raw["schema_version"] = version
+    path = tmp_path / "version.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ArtifactError, match="schema_version"):
+        load_artifact(path)
+
+
+def test_repeated_json_key_is_an_error(tmp_path: Path):
+    text = json.dumps(_base_artifact())
+    path = tmp_path / "repeated.json"
+    path.write_text(text[:-1] + ', "traces": []}')
+    with pytest.raises(ValueError, match="duplicate JSON keys: traces"):
+        load_artifact(path)

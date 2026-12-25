@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..strict_json import loads
 from .matrix import generate_cases
 from .models import CheckReport, Mismatch, SignaturePolicy
 from .policy import fingerprint
@@ -22,7 +23,7 @@ class ResultDocument:
 
 def load_results(path: str | Path) -> ResultDocument:
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = loads(Path(path).read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ResultsError(f"invalid JSON: {exc}") from exc
     except UnicodeDecodeError as exc:

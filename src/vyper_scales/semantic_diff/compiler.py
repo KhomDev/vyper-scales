@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from ..strict_json import loads
 from .artifact import ArtifactError, _contract_payload, _merge_settings
 
 
@@ -92,7 +93,7 @@ def compile_artifact(
     trace_values: list[dict[str, Any]] = []
     if traces:
         try:
-            loaded = json.loads(Path(traces).read_text(encoding="utf-8"))
+            loaded = loads(Path(traces).read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise CompilerError(f"invalid trace JSON: {exc}") from exc
         trace_values = loaded.get("traces", loaded) if isinstance(loaded, dict) else loaded

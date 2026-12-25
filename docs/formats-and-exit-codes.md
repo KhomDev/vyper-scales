@@ -1,6 +1,6 @@
 # Formats and exit codes
 
-All inputs are UTF-8 TOML or JSON. All JSON renderers sort keys so identical inputs
+All inputs are UTF-8 TOML or JSON. A repeated key in JSON is an error. All JSON renderers sort keys so identical inputs
 produce stable output.
 
 `--output` files are UTF-8. A file already at that path is deleted before the run starts, so
@@ -60,7 +60,7 @@ accepts Vyper `combined_json` keys including `abi`, `method_identifiers`, `layou
 
 `abi`, `method_identifiers`, storage layout (`layout` or `storage_layout`), and runtime
 bytecode (`bytecode_runtime` or `deployed_bytecode`) must be present. An omitted field is
-an error, not an empty value. Duplicate ABI signatures are an error. Event `indexed` flags
+an error, not an empty value. Runtime bytecode must be non-empty hexadecimal. Duplicate ABI signatures are an error. Event `indexed` flags
 are part of the ABI comparison. Tuple types must include `components`.
 
 Creation bytecode (`bytecode`) and `integrity` are compared when present and are

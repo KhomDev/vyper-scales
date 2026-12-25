@@ -138,3 +138,10 @@ def test_result_shape_is_json_serializable():
     policy = load_policy(POLICY_PATH)
     payload = {"results": list(_passing_results(policy))}
     assert json.loads(json.dumps(payload))["results"][0]["observed"] in {"accept", "reject"}
+
+
+def test_repeated_json_key_in_results_is_an_error(tmp_path: Path):
+    path = tmp_path / "results.json"
+    path.write_text('[{"id": "eoa-high-s", "observed": "accept", "observed": "reject"}]')
+    with pytest.raises(ValueError, match="duplicate JSON keys: observed"):
+        load_results(path)
