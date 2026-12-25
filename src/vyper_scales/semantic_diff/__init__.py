@@ -1,5 +1,3 @@
-"""Vyper compiler artifact and execution-trace differential."""
-
 from .compare import compare
 from .models import Artifact, Policy
 

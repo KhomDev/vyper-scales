@@ -11,7 +11,6 @@ KEYWORD = re.compile(r"\b(?P<kind>extcall|staticcall|raw_call)\b")
 
 
 def _mask_non_code(text: str, relative: str) -> str:
-    """Replace comments and string literals with spaces without moving indexes."""
     chars = list(text)
     index = 0
     size = len(chars)

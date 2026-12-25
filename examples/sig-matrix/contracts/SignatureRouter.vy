@@ -1,11 +1,5 @@
 # pragma version ~=0.4.3
 
-"""
-@notice Minimal ERC-1271 + ECDSA routing example.
-@dev This deliberately does not implement ERC-6492 deployment or ERC-7739 rehashing.
-     Put those policies in a trusted validator/domain layer and test them separately.
-"""
-
 struct Signature:
     r: bytes32
     s: bytes32
