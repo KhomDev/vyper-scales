@@ -11,6 +11,15 @@ from .models import CallSite, Manifest, UnassessedCall
 
 KEYWORD = re.compile(r"\b(?P<kind>extcall|staticcall|raw_call)\b")
 STRING_CHARACTER = "\0"
+ATTRIBUTE_CALL = re.compile(r"\.[ \t]*(?P<method>[^\W\d]\w*)\s*\(")
+DOTTED_NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
+IMPORT = re.compile(
+    r"^[ \t]*(?:from[ \t]+[.\w]+[ \t]+)?import[ \t]+(?:\((?P<group>[^)]*)\)|(?P<names>[^\n]+))",
+    re.MULTILINE,
+)
+DYNAMIC_ARRAY_METHODS = frozenset({"append", "pop"})
+KEYWORDLESS_CALL = "keywordless_call"
+OPENING = {")": "(", "]": "[", "}": "{"}
 
 
 def _mask_non_code(text: str, relative: str) -> str:
@@ -58,7 +67,7 @@ def _normalize(text: str, code: str, start: int, end: int) -> str:
     return "".join(text[index] for index in range(start, end) if not code[index].isspace())
 
 
-def _parse_attribute_call(text: str, code: str, index: int) -> tuple[str, str] | None:
+def _parse_attribute_call(text: str, code: str, index: int) -> tuple[str, str, int] | None:
     index = _skip_ws(code, index)
     start = index
     depth = 0
@@ -85,7 +94,7 @@ def _parse_attribute_call(text: str, code: str, index: int) -> tuple[str, str] |
                 if paren < len(code) and code[paren] == "(":
                     target = _normalize(text, code, start, index)
                     if target:
-                        return target, name
+                        return target, name, index
                     return None
         index += 1
     return None
@@ -116,6 +125,45 @@ def _parse_raw_target(text: str, code: str, index: int) -> str | None:
     return target or None
 
 
+def _imported_names(code: str) -> frozenset[str]:
+    names: set[str] = set()
+    for match in IMPORT.finditer(code):
+        for item in (match.group("group") or match.group("names")).split(","):
+            words = item.split()
+            if words:
+                names.add(words[-1].split(".")[0])
+    return frozenset(names)
+
+
+def _receiver_start(code: str, dot: int) -> int:
+    index = dot
+    while index > 0:
+        char = code[index - 1]
+        if char in OPENING:
+            depth = 0
+            while index > 0:
+                index -= 1
+                if code[index] in OPENING:
+                    depth += 1
+                elif code[index] in OPENING.values():
+                    depth -= 1
+                    if depth == 0:
+                        break
+        elif char.isalnum() or char in "_.":
+            index -= 1
+        else:
+            break
+    return index
+
+
+def _is_internal_receiver(receiver: str, method: str, imported: frozenset[str]) -> bool:
+    if receiver == "self":
+        return True
+    if method in DYNAMIC_ARRAY_METHODS and not receiver.endswith(")"):
+        return True
+    return bool(DOTTED_NAME.fullmatch(receiver)) and receiver.split(".")[0] in imported
+
+
 def _line_number(text: str, index: int) -> int:
     return text.count("\n", 0, index) + 1
 
@@ -125,6 +173,7 @@ def _calls_in_source(relative: str, text: str) -> tuple[list[CallSite], list[Una
     lines = text.split("\n")
     sites: list[CallSite] = []
     unassessed: list[UnassessedCall] = []
+    classified_dots: set[int] = set()
     for match in KEYWORD.finditer(masked):
         kind = match.group("kind")
         line_number = _line_number(text, match.start())
@@ -140,8 +189,20 @@ def _calls_in_source(relative: str, text: str) -> tuple[list[CallSite], list[Una
         if parsed is None:
             unassessed.append(UnassessedCall(relative, line_number, kind, source))
             continue
-        target, method = parsed
+        target, method, dot = parsed
+        classified_dots.add(dot)
         sites.append(CallSite(relative, line_number, kind, target, method, source))
+    imported = _imported_names(masked)
+    for match in ATTRIBUTE_CALL.finditer(masked):
+        dot = match.start()
+        receiver = masked[_receiver_start(masked, dot) : dot]
+        if dot in classified_dots or not receiver:
+            continue
+        if not _is_internal_receiver(receiver, match.group("method"), imported):
+            line_number = _line_number(text, dot)
+            source = lines[line_number - 1].strip()
+            unassessed.append(UnassessedCall(relative, line_number, KEYWORDLESS_CALL, source))
+    unassessed.sort(key=lambda call: call.line)
     return sites, unassessed
 
 

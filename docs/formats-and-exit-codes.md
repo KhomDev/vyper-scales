@@ -33,6 +33,8 @@ Exit codes:
 - `1`: coverage gap or strict-mode unregistered call;
 - `2`: invalid manifest, missing declared call, missing or unparsable evidence, or I/O error;
 - `3`: one or more `extcall`, `staticcall`, or `raw_call` sites could not be classified.
+  A call on an address without `extcall` or `staticcall`, which Vyper before 0.4 allows,
+  counts as one (`keywordless_call`).
   An unclassified call is `UNASSESSED`, including when a seam also has a coverage gap.
   A manifest error still exits `2`.
 

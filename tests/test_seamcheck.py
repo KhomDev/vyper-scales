@@ -349,3 +349,36 @@ def test_targets_with_different_string_keys_are_different_seams():
 def test_source_that_cannot_be_tokenized_is_an_error():
     with pytest.raises(ManifestError, match="tokenized"):
         _scan('def run():\n    x = "unterminated\n    extcall IPool(pool).exchange()\n')
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "IPool(self.pool).exchange(1)",
+        "self.pool.exchange(1)",
+        "self.pools[i].exchange(1)",
+        "pool.exchange(1)",
+        "IStack(self.pool).pop()",
+        "IPool(\n        self.pool\n    ).exchange(1)",
+    ],
+)
+def test_vyper_0_3_call_without_a_keyword_is_unassessed(call: str):
+    source = f"# @version 0.3.10\ndef run(pool: IPool, i: uint256):\n    x: uint256 = {call}\n"
+    assert _scan(source) == ([], ["keywordless_call"])
+
+
+def test_internal_attribute_calls_are_not_external_calls():
+    source = (
+        "import lib\n"
+        "import a.b as nested\n"
+        "from . import sibling as near, other\n"
+        "from pkg import (\n    grouped,\n    renamed as inner,  # lib2\n)\n"
+        "def run():\n"
+        "    self.step()\n"
+        "    self.items.append(1)\n"
+        "    lib.go(self.items.pop())\n"
+        "    nested.go()\n    near.deep.go()\n    other.go()\n    grouped.go()\n    inner.go()\n"
+        "    extcall lib.POOL.exchange(lib.quote(self.x.address))\n"
+        "    y: uint256 = staticcall (IPool(lib.pool())).quote()\n"
+    )
+    assert _scan(source) == (["lib.POOL.exchange", "(IPool(lib.pool())).quote"], [])
