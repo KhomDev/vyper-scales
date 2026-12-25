@@ -224,31 +224,48 @@ def _calls_in_source(relative: str, text: str) -> tuple[list[CallSite], list[Una
     return sites, unassessed
 
 
+def _vyper_files(directory: Path, ancestors: tuple[Path, ...] = ()) -> Iterable[Path]:
+    resolved = directory.resolve()
+    if resolved in ancestors:
+        return
+    for entry in sorted(directory.iterdir()):
+        if entry.is_dir():
+            yield from _vyper_files(entry, (*ancestors, resolved))
+        elif entry.suffix == ".vy":
+            yield entry
+
+
 def _source_files(manifest: Manifest) -> Iterable[Path]:
     root = manifest.root.resolve()
     seen: set[Path] = set()
     for source in manifest.sources:
         candidate = manifest.root / source
         if candidate.is_dir():
-            paths: Iterable[Path] = candidate.rglob("*.vy")
-        elif candidate.is_file() and candidate.suffix == ".vy":
+            paths: Iterable[Path] = _vyper_files(candidate)
+        elif candidate.exists():
             paths = (candidate,)
         else:
             paths = manifest.root.glob(source)
+        matched = False
         for path in paths:
-            if path in seen or path.suffix != ".vy":
+            if path.suffix != ".vy" or path.is_dir():
+                continue
+            matched = True
+            if path in seen:
                 continue
             try:
                 displayed = path.relative_to(root).as_posix()
             except ValueError as exc:
                 raise ManifestError(f"source escapes the manifest root: {path}") from exc
             resolved = path.resolve()
-            if not resolved.is_file():
-                continue
             if not resolved.is_relative_to(root):
                 raise ManifestError(f"source escapes the manifest root: {displayed}")
+            if not resolved.is_file():
+                raise ManifestError(f"source is not a readable file: {displayed}")
             seen.add(path)
             yield path
+        if not matched:
+            raise ManifestError(f"project.sources entry matches no .vy file: {source}")
 
 
 def scan(manifest: Manifest) -> tuple[tuple[CallSite, ...], tuple[UnassessedCall, ...]]:

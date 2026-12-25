@@ -406,3 +406,31 @@ def test_interface_methods_named_like_a_builtin_are_not_builtin_calls():
     assert _scan(source) == (["token.send", "token.raw_call"], [])
     assert _scan("def run():\n    raw_call\n") == ([], ["raw_call"])
     assert _scan("def run():\n    send()\n") == ([], ["send"])
+
+
+@pytest.mark.parametrize(
+    "typo", ["contract", "contracts/Valut.vy", "contracts/*.vyy", "seams.toml"]
+)
+def test_source_entry_that_matches_nothing_is_an_error(tmp_path: Path, typo: str):
+    manifest = _project(tmp_path)
+    manifest.write_text(manifest.read_text().replace('["contracts"]', f'["contracts", "{typo}"]'))
+    assert main(["--manifest", str(manifest)]) == 2
+
+
+def test_symlinked_source_directory_is_scanned_and_a_cycle_ends(tmp_path: Path):
+    manifest = _project(tmp_path)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "Hidden.vy").write_text("def run():\n    extcall IPool(self.pool).exchange()\n")
+    (shared / "loop").symlink_to(shared, target_is_directory=True)
+    (tmp_path / "contracts" / "linked").symlink_to(shared, target_is_directory=True)
+    report = analyze(load_manifest(manifest))
+    assert report.status == "GAP"
+    assert [site.path for site in report.unregistered] == ["contracts/linked/Hidden.vy"]
+
+
+def test_dangling_source_symlink_is_an_error(tmp_path: Path):
+    manifest = _project(tmp_path)
+    (tmp_path / "contracts" / "Gone.vy").symlink_to(tmp_path / "missing.vy")
+    with pytest.raises(ManifestError, match="not a readable file"):
+        analyze(load_manifest(manifest))

@@ -7,7 +7,9 @@ produce stable output.
 
 Manifest version: `1`.
 
-- `[project].sources`: paths or glob patterns inside the manifest directory.
+- `[project].sources`: paths or glob patterns inside the manifest directory. An entry that
+  matches no `.vy` file is an error. Directories include symlinked subdirectories; glob
+  patterns do not. Modules imported from outside `sources` are not scanned.
 - `[project].strict_unregistered`: fail when a scanned external call matches no seam.
 - `[project].ignore_calls`: explicit `fnmatch` patterns for intentionally unregistered calls.
 - `[[seams]]`: `id`, `caller`, `target`, optional `call_kind`, `risk`, `rationale`, and
