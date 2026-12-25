@@ -12,10 +12,12 @@ Manifest version: `1`.
   patterns do not. Modules imported from outside `sources` are not scanned.
 - `[project].strict_unregistered`: fail when a scanned external call matches no seam.
 - `[project].ignore_calls`: explicit `fnmatch` patterns for intentionally unregistered calls.
-- `[[seams]]`: `id`, `caller`, `target`, optional `call_kind`, `risk`, `rationale`, and
-  `required` threat-dimension labels.
+- `[[seams]]`: `id`, `caller`, `target`, `required` threat-dimension labels, and optional
+  `call_kind`, `risk`, and `rationale`. `required = []` declares that nothing is required.
 - `[[seams.evidence]]` or inline `evidence`: test selector, optional neighbor source,
   covered labels, and note.
+
+An unknown field at any level is an error.
 
 Targets use shell-style matching against the normalized `<target>.<method>` string,
 for example `IPool(self.pool).exchange` or `*.price_oracle`. Whitespace inside the

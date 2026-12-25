@@ -434,3 +434,21 @@ def test_dangling_source_symlink_is_an_error(tmp_path: Path):
     (tmp_path / "contracts" / "Gone.vy").symlink_to(tmp_path / "missing.vy")
     with pytest.raises(ManifestError, match="not a readable file"):
         analyze(load_manifest(manifest))
+
+
+@pytest.mark.parametrize(
+    ("correct", "misspelled"),
+    [
+        ("required =", "requried ="),
+        ("required =", "# required ="),
+        ("covers =", "cover ="),
+        ("[project]", "[project]\nignore_call = []"),
+        ("version = 1", "version = 1\nseam = []"),
+    ],
+)
+def test_misspelled_or_missing_manifest_field_is_an_error(
+    tmp_path: Path, correct: str, misspelled: str
+):
+    manifest = _project(tmp_path)
+    manifest.write_text(manifest.read_text().replace(correct, misspelled))
+    assert main(["--manifest", str(manifest)]) == 2
