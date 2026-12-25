@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Open evidence tooling for Vyper and DeFi security"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "LicenseRef-MITNC-1.0"
+license = "LicenseRef-MITNC-1.1"
 license-files = ["LICENSE"]
 authors = [{ name = "KhomDev" }]
 keywords = ["vyper", "defi", "security", "testing", "smart-contracts"]

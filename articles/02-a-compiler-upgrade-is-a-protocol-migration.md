@@ -403,5 +403,5 @@ Treat it as a protocol migration. Keep the receipt.
 ---
 
 *Tool: `vyper-semantic-diff` in Vyper Scales. Python
-3.12+, MIT licensed, no RPC, no signing, no broadcast. The capture command executes only
+3.12+, MITNC-1.1 licensed, no RPC, no signing, no broadcast. The capture command executes only
 the compiler argument vector supplied by the operator and never uses `shell=True`.*
