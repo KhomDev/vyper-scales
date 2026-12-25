@@ -3,6 +3,10 @@
 All inputs are UTF-8 TOML or JSON. All JSON renderers sort keys so identical inputs
 produce stable output.
 
+`--output` files are UTF-8. A file already at that path is deleted before the run starts, so
+a run that exits `2` leaves no earlier report behind. `--output` must not name an input. Any
+unexpected internal error also exits `2`.
+
 ## `seamcheck`
 
 Manifest version: `1`.

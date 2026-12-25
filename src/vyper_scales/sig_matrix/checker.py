@@ -55,7 +55,7 @@ def check(
     for result in observed:
         case_id = result.get("id")
         outcome = result.get("observed")
-        if not isinstance(case_id, str) or not case_id or outcome not in {"accept", "reject"}:
+        if not isinstance(case_id, str) or not case_id or outcome not in ("accept", "reject"):
             raise ResultsError("every result requires id and observed=accept|reject")
         if case_id in indexed:
             raise ResultsError(f"duplicate result id: {case_id}")
