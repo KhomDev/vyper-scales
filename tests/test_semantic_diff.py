@@ -574,3 +574,19 @@ def test_constructor_listed_by_vyper_0_3_is_not_a_selector_change(tmp_path: Path
     old["contract"]["method_identifiers"]["__init__(address)"] = "0x12345679"
     left, right = _write_pair(tmp_path, old, _base_artifact())
     assert compare(load_artifact(left), load_artifact(right)).differences == ()
+
+
+def test_source_replaced_during_compilation_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    launcher = _fake_compiler(tmp_path / "bin", "0.4.3")
+    source = _source(tmp_path / "project")
+    real_run = subprocess.run
+
+    def replace_source(command, **kwargs):
+        source.write_text("# another contract\n")
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr("vyper_scales.semantic_diff.compiler.subprocess.run", replace_source)
+    with pytest.raises(CompilerError, match="source changed"):
+        compile_artifact(str(launcher), source)

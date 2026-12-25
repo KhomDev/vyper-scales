@@ -51,6 +51,10 @@ def _executable(value: str) -> str:
     raise CompilerError(f"compiler executable not found: {value}")
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def compile_artifact(
     compiler: str,
     source: str | Path,
@@ -78,6 +82,7 @@ def compile_artifact(
         str(root),
         str(source_path),
     ]
+    source_digest = _sha256(source_path)
     completed = _run(command, cwd=root, timeout=120)
     if completed.returncode != 0:
         message = completed.stderr.strip() or completed.stdout.strip()
@@ -93,6 +98,8 @@ def compile_artifact(
     except ArtifactError as exc:
         raise CompilerError(str(exc)) from exc
 
+    if _sha256(source_path) != source_digest:
+        raise CompilerError(f"source changed while it was compiled: {source_path}")
     version_result = _run([executable, "--version"], timeout=10)
     if version_result.returncode != 0:
         message = version_result.stderr.strip() or version_result.stdout.strip()
@@ -128,7 +135,7 @@ def compile_artifact(
         "compiler": compiler_meta,
         "source": {
             "path": source_path.relative_to(root).as_posix(),
-            "sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+            "sha256": source_digest,
         },
         "contract": contract,
         "traces": trace_values,
