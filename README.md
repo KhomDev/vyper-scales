@@ -62,7 +62,7 @@ Those limits are part of the output contract, not fine print.
 
 ## License and security
 
-MIT licensed. See [`SECURITY.md`](SECURITY.md) for disclosure and threat-model scope.
+Licensed under MITNC-1.1 (MIT + No Capture): [LICENSE](LICENSE). See [`SECURITY.md`](SECURITY.md) for disclosure and threat-model scope.
 These are review tools, not an audit substitute.
 
 Machine-readable schemas and CLI status behavior are documented in
