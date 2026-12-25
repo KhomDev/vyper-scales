@@ -58,6 +58,8 @@ def check(
         outcome = result.get("observed")
         if not isinstance(case_id, str) or not case_id or outcome not in ("accept", "reject"):
             raise ResultsError("every result requires id and observed=accept|reject")
+        if "path" in result and not (isinstance(result["path"], str) and result["path"]):
+            raise ResultsError(f"path must be a non-empty string when present: {case_id}")
         if case_id in indexed:
             raise ResultsError(f"duplicate result id: {case_id}")
         indexed[case_id] = result
@@ -69,7 +71,7 @@ def check(
         case = expected[case_id]
         result = indexed[case_id]
         observed_outcome = str(result["observed"])
-        observed_path = str(result.get("path", ""))
+        observed_path = result.get("path", "")
         outcome_wrong = observed_outcome != case.expected
         path_wrong = bool(observed_path) and observed_path != case.verification_path
         if outcome_wrong or path_wrong:

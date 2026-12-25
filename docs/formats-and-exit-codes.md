@@ -90,7 +90,8 @@ Exit codes:
 
 ## `vyper-sig-matrix`
 
-Policy version: `1`. Generated matrices include a SHA-256 fingerprint of the normalized
+Policy version: `1`. The `[policy]` table is required and unknown tables or fields are
+errors; an omitted field takes its default. Generated matrices include a SHA-256 fingerprint of the normalized
 policy. Check input is either a JSON array or `{ "results": [...] }`. Each result requires:
 
 ```json
@@ -101,7 +102,8 @@ policy. Check input is either a JSON array or `{ "results": [...] }`. Each resul
 }
 ```
 
-`path` is optional. When present, it must match the policy-derived verification route.
+`path` is optional. When present, it must be a non-empty string and match the
+policy-derived verification route. A result without `path` proves the outcome only.
 A results object may include `policy_fingerprint`. When it is present it must equal the
 SHA-256 of the normalized policy passed to `check`; a mismatch is an error. Omitting the
 fingerprint does not skip outcome checks.

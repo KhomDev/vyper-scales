@@ -145,3 +145,22 @@ def test_repeated_json_key_in_results_is_an_error(tmp_path: Path):
     path.write_text('[{"id": "eoa-high-s", "observed": "accept", "observed": "reject"}]')
     with pytest.raises(ValueError, match="duplicate JSON keys: observed"):
         load_results(path)
+
+
+@pytest.mark.parametrize(
+    "body", ["[polciy]\nerc6492 = true\n", "", "[policy]\n[polcy]\nerc6492 = true\n"]
+)
+def test_policy_without_its_table_never_falls_back_to_defaults(tmp_path: Path, body: str):
+    path = tmp_path / "policy.toml"
+    path.write_text(f"version = 1\n{body}")
+    with pytest.raises(SignaturePolicyError, match="polic"):
+        load_policy(path)
+
+
+@pytest.mark.parametrize("path", ["", None, 0, []])
+def test_reported_path_must_name_a_route(path: object):
+    policy = load_policy(POLICY_PATH)
+    observed = [dict(result) for result in _passing_results(policy)]
+    observed[0]["path"] = path
+    with pytest.raises(ResultsError, match="path must be a non-empty string"):
+        check(policy, tuple(observed))

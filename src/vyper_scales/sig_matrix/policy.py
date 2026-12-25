@@ -21,7 +21,12 @@ def load_policy(path: str | Path) -> SignaturePolicy:
         raise SignaturePolicyError("policy is not valid UTF-8") from exc
     if raw.get("version") != 1:
         raise SignaturePolicyError("policy version must be 1")
-    values = raw.get("policy", {})
+    unknown_top = set(raw) - {"policy", "version"}
+    if unknown_top:
+        raise SignaturePolicyError(f"unknown policy tables: {', '.join(sorted(unknown_top))}")
+    if "policy" not in raw:
+        raise SignaturePolicyError("[policy] table is required")
+    values = raw["policy"]
     if not isinstance(values, dict):
         raise SignaturePolicyError("[policy] must be a table")
     known = {field for field in SignaturePolicy.__dataclass_fields__}
