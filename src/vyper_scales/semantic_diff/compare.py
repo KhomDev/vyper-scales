@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..strict_json import same_value
 from .artifact import ArtifactError
 from .models import Artifact, Difference, DiffReport, Policy
 
@@ -98,7 +99,7 @@ def _mapping_differences(
     for key in sorted(set(baseline) | set(candidate)):
         left = baseline.get(key, _MISSING)
         right = candidate.get(key, _MISSING)
-        if left != right:
+        if left is _MISSING or right is _MISSING or not same_value(left, right):
             differences.append(Difference(category, key, severity, _display(left), _display(right)))
     return differences
 
@@ -126,7 +127,7 @@ def compare(baseline: Artifact, candidate: Artifact, policy: Policy | None = Non
             "breaking",
         )
     )
-    if baseline.storage_layout != candidate.storage_layout:
+    if not same_value(baseline.storage_layout, candidate.storage_layout):
         differences.append(
             Difference(
                 "storage",
@@ -168,7 +169,7 @@ def compare(baseline: Artifact, candidate: Artifact, policy: Policy | None = Non
         )
     baseline_compiler = _compiler_view(baseline.compiler)
     candidate_compiler = _compiler_view(candidate.compiler)
-    if baseline_compiler != candidate_compiler:
+    if not same_value(baseline_compiler, candidate_compiler):
         differences.append(
             Difference(
                 "compiler",
@@ -178,7 +179,7 @@ def compare(baseline: Artifact, candidate: Artifact, policy: Policy | None = Non
                 candidate_compiler,
             )
         )
-    if baseline.source != candidate.source:
+    if not same_value(baseline.source, candidate.source):
         differences.append(
             Difference("source", "metadata", "informational", baseline.source, candidate.source)
         )

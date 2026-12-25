@@ -421,3 +421,23 @@ def test_repeated_json_key_is_an_error(tmp_path: Path):
     path.write_text(text[:-1] + ', "traces": []}')
     with pytest.raises(ValueError, match="duplicate JSON keys: traces"):
         load_artifact(path)
+
+
+@pytest.mark.parametrize(("left", "right"), [(True, 1), (False, 0), (1, 1.0)])
+@pytest.mark.parametrize("place", ["traces", "storage", "compiler", "source"])
+def test_values_of_different_json_types_differ(
+    tmp_path: Path, left: object, right: object, place: str
+):
+    def artifact(value: object) -> dict:
+        raw = _base_artifact()
+        if place == "traces":
+            raw["traces"][0]["state"]["value"] = [value]
+        elif place == "storage":
+            raw["contract"]["layout"] = {"storage_layout": {"x": {"slot": value}}}
+        else:
+            raw[place]["extra"] = value
+        return raw
+
+    first, second = _write_pair(tmp_path, artifact(left), artifact(right))
+    report = compare(load_artifact(first), load_artifact(second))
+    assert [difference.category for difference in report.differences] == [place]

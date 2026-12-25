@@ -72,7 +72,8 @@ metadata are informational unless policy `fail_on` includes `compiler`.
 
 Every trace must have a unique non-empty `case`. Other trace fields are user-defined.
 `ignore_trace_fields` removes keys only at the top level of each trace, not inside nested
-objects. A trace with no fields besides `case` and ignored keys is unassessed.
+objects. Values are compared with their JSON type: `true`, `1`, and `1.0` all differ.
+A trace with no fields besides `case` and ignored keys is unassessed.
 
 Exit codes:
 
