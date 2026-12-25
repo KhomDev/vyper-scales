@@ -37,7 +37,9 @@ Ignore patterns do not suppress calls the scanner could not classify.
 
 A Python evidence selector (`path.py::test_name`, `path.py::Class::test_name`, or a
 parametrized `test_name[...]`) must name a function or class defined in that file.
-The tool does not execute the test or import helpers from other modules.
+The tool does not execute the test or import helpers from other modules. A skipped or empty
+test, or a helper function, counts as evidence if the name exists. A name that is only in a
+comment does not. A path without a selector, or a file that is not Python, only has to exist.
 
 Exit codes:
 

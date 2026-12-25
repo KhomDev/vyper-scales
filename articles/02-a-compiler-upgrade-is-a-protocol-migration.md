@@ -164,7 +164,8 @@ initialized from scratch. For a proxy, blueprint pattern, migration script, or a
 that preserves storage while code changes, layout drift can be catastrophic.
 
 The diff compares Vyper's `layout` output as structured JSON. A changed slot, offset,
-type, or variable order fails the default policy. Creation bytecode and a recorded
+type, or variable order fails the default policy. The layout names a struct without its
+fields, so reordering fields inside one needs a trace to be caught. Creation bytecode and a recorded
 integrity string are informational unless policy opts in. The absolute compiler path is
 recorded and is not itself a difference; version, EVM version, optimizer, and the
 compiler's own settings are.
@@ -405,5 +406,5 @@ Treat it as a protocol migration. Keep the receipt.
 ---
 
 *Tool: `vyper-semantic-diff` in Vyper Scales. Python
-3.12+, MIT licensed, no RPC, no signing, no broadcast. The capture command executes only
+3.12+, MITNC-1.0 licensed, no RPC, no signing, no broadcast. The capture command executes only
 the compiler argument vector supplied by the operator and never uses `shell=True`.*
