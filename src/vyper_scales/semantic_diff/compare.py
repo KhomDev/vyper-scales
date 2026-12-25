@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..strict_json import same_value
@@ -7,6 +8,8 @@ from .artifact import ArtifactError
 from .models import Artifact, Difference, DiffReport, Policy
 
 _MISSING = object()
+_TYPE_NAME = re.compile(r"[^\W\d]\w*")
+_BUILTIN_TYPE = re.compile(r"u?int\d+|bytes\d+|address|bool|decimal|String|Bytes|DynArray|HashMap")
 
 
 def _abi_type(parameter: object) -> str:
@@ -111,6 +114,20 @@ def _abi_name_changes(
             elif left != right:
                 renamed.append(f"{key}:{side}")
     return moved, renamed
+
+
+def _user_defined_types(layout: object) -> set[str]:
+    if not isinstance(layout, dict):
+        return set()
+    names: set[str] = set()
+    for key, value in layout.items():
+        if key == "type" and isinstance(value, str):
+            names.update(
+                name for name in _TYPE_NAME.findall(value) if not _BUILTIN_TYPE.fullmatch(name)
+            )
+        else:
+            names.update(_user_defined_types(value))
+    return names
 
 
 def _clean_trace(value: dict[str, Any], ignored: frozenset[str]) -> dict[str, Any]:
@@ -270,6 +287,12 @@ def compare(baseline: Artifact, candidate: Artifact, policy: Policy | None = Non
         notes.append("one or more traces contain no comparable fields")
     if renamed_parameters:
         notes.append(f"ABI parameter names changed: {', '.join(renamed_parameters)}")
+    opaque_types = _user_defined_types(baseline.storage_layout)
+    if opaque_types and baseline.bytecode_runtime != candidate.bytecode_runtime:
+        notes.append(
+            "storage layout does not show the fields inside these types, "
+            f"so a reordered field is not detected: {', '.join(sorted(opaque_types))}"
+        )
     bytecode_paths = {
         difference.path for difference in differences if difference.category == "bytecode"
     }

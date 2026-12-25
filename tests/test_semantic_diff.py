@@ -603,3 +603,21 @@ def test_trace_case_cannot_forge_a_report_line(tmp_path: Path):
     rows = [line for line in markdown.splitlines() if line.startswith("| semantic")]
     assert [row.replace("\\|", "").count("|") for row in rows] == [6, 6]
     assert "\nOverall status" not in render_text(report)
+
+
+def test_types_with_fields_the_layout_does_not_show_are_named(tmp_path: Path):
+    left_raw = _base_artifact()
+    left_raw["contract"]["layout"] = {
+        "storage_layout": {
+            "account": {"type": "HashMap[address, DynArray[Account, 3]]", "slot": 0},
+            "total": {"type": "uint256", "slot": 1},
+            "lib": {"flags": {"type": "Flags", "slot": 2}},
+        }
+    }
+    right_raw = json.loads(json.dumps(left_raw))
+    left, right = _write_pair(tmp_path, left_raw, right_raw)
+    assert compare(load_artifact(left), load_artifact(right)).notes == ()
+    right_raw["contract"]["bytecode_runtime"] = "0x01"
+    left, right = _write_pair(tmp_path, left_raw, right_raw)
+    notes = compare(load_artifact(left), load_artifact(right)).notes
+    assert any(note.endswith("not detected: Account, Flags") for note in notes)

@@ -75,6 +75,13 @@ metadata are informational unless policy `fail_on` includes `compiler`.
 `compile --compiler` takes a path, relative to the current directory, or a bare name. A
 bare name is looked up in `PATH` only, never in the current directory.
 
+Vyper's layout output gives a struct or flag only by name. Reordering the fields of a
+struct moves stored data but leaves the layout equal, so it is not a storage difference.
+When runtime bytecode changed, a note names those types.
+
+`compile` hashes the entry file only. A changed imported module shows as a bytecode
+difference, not as a `source` difference.
+
 Every trace must have a unique non-empty `case`. Other trace fields are user-defined.
 `ignore_trace_fields` removes keys only at the top level of each trace, not inside nested
 objects. Values are compared with their JSON type: `true`, `1`, and `1.0` all differ.

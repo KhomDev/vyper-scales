@@ -48,7 +48,8 @@ uv run vyper-sig-matrix generate \
   It does not prove the test itself is correct. Calls the scanner cannot classify are
   `UNASSESSED`, not absent.
 - A semantic-diff PASS proves equality over the captured artifacts and traces. It is
-  not a proof of compiler equivalence over all possible inputs.
+  not a proof of compiler equivalence over all possible inputs. Vyper's layout output does
+  not show the fields of a struct, so a reordered field can pass unless a trace catches it.
 - A signature-matrix PASS proves the adapter results match the selected policy. It is
   not a cryptographic audit of a wallet implementation.
 
