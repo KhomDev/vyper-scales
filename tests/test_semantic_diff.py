@@ -631,3 +631,128 @@ def test_values_that_are_not_json_are_an_error(tmp_path: Path, constant: str):
     path.write_text(json.dumps(raw))
     with pytest.raises(ValueError, match="is not valid JSON"):
         load_artifact(path)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ({"a": ("uint256", 0), "b": ("uint256", 1)}, {"a": ("uint256", 1), "b": ("uint256", 0)}),
+        ({"a": ("uint256", 0)}, {"a": ("int256", 0)}),
+        ({"a": ("uint256", 0)}, {"b": ("uint256", 0)}),
+        ({"a": ("uint256", 0)}, {}),
+    ],
+)
+def test_storage_reorder_or_same_size_type_change_is_breaking(
+    tmp_path: Path, before: dict, after: dict
+):
+    def artifact(variables: dict) -> dict:
+        raw = _base_artifact()
+        raw["contract"]["layout"] = {
+            "storage_layout": {
+                name: {"type": kind, "slot": slot} for name, (kind, slot) in variables.items()
+            }
+        }
+        return raw
+
+    left, right = _write_pair(tmp_path, artifact(before), artifact(after))
+    report = compare(load_artifact(left), load_artifact(right))
+    assert report.exit_code == 1
+    assert [difference.category for difference in report.differences] == ["storage"]
+
+
+def test_changed_output_type_is_breaking(tmp_path: Path):
+    left, right = _write_pair(
+        tmp_path,
+        _function_abi([], [{"name": "", "type": "uint256"}]),
+        _function_abi([], [{"name": "", "type": "int256"}]),
+    )
+    assert compare(load_artifact(left), load_artifact(right)).exit_code == 1
+
+
+def test_source_hash_change_fails_only_when_the_policy_says_so(tmp_path: Path):
+    changed = _base_artifact()
+    changed["source"]["sha256"] = "def"
+    left, right = _write_pair(tmp_path, _base_artifact(), changed)
+    artifacts = load_artifact(left), load_artifact(right)
+    assert compare(*artifacts).exit_code == 0
+    assert compare(*artifacts, Policy(fail_on=frozenset({"source"}))).exit_code == 1
+
+
+@pytest.mark.parametrize("empty_side", [0, 1])
+def test_traces_on_one_side_only_fail(tmp_path: Path, empty_side: int):
+    pair = [_base_artifact(), _base_artifact()]
+    pair[empty_side]["traces"] = []
+    left, right = _write_pair(tmp_path, *pair)
+    report = compare(load_artifact(left), load_artifact(right))
+    assert (report.status, report.behavior_status) == ("FAIL", "FAIL")
+
+
+@pytest.mark.parametrize(
+    "traces", [[{"case": "a", "x": 1}] * 2, [{"x": 1}], [{"case": "", "x": 1}]]
+)
+def test_trace_cases_are_unique_and_named(tmp_path: Path, traces: list[dict]):
+    raw = _base_artifact()
+    raw["traces"] = traces
+    left, right = _write_pair(tmp_path, raw, raw)
+    with pytest.raises(ArtifactError, match="trace"):
+        compare(load_artifact(left), load_artifact(right))
+
+
+@pytest.mark.parametrize("field", ["abi", "method_identifiers", "layout", "bytecode_runtime"])
+def test_each_required_contract_field_is_required(tmp_path: Path, field: str):
+    raw = _base_artifact()
+    del raw["contract"][field]
+    path = tmp_path / "partial.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ArtifactError, match="missing required fields"):
+        load_artifact(path)
+
+
+def test_combined_json_with_two_contracts_is_ambiguous(tmp_path: Path):
+    contract = _base_artifact()["contract"]
+    path = tmp_path / "two.json"
+    path.write_text(json.dumps({"version": "0.4.3", "A.vy": contract, "B.vy": contract}))
+    with pytest.raises(ArtifactError, match="exactly one contract"):
+        load_artifact(path)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "version = 1\n",
+        "version = 2\n[policy]\n",
+        '[policy]\nfail_on = ["storge"]\n',
+        "[policy]\nrequire_traces = 1\n",
+    ],
+)
+def test_policy_that_does_not_say_what_was_meant_is_rejected(tmp_path: Path, body: str):
+    path = tmp_path / "policy.toml"
+    path.write_text(body)
+    with pytest.raises(PolicyError):
+        load_policy(path)
+
+
+@pytest.mark.parametrize(
+    ("failing", "result", "message"),
+    [
+        ("compile", (1, "{}", "boom"), "compiler exited 1: boom"),
+        ("version", (1, "0.4.3", "boom"), "--version exited 1: boom"),
+        ("version", (0, "\n", ""), "--version returned no output"),
+    ],
+)
+def test_failed_compiler_process_gives_no_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str, result: tuple, message: str
+):
+    launcher = _fake_compiler(tmp_path / "bin", "0.4.3")
+    real_run = subprocess.run
+
+    def run(command, **kwargs):
+        step = "version" if "--version" in command else "compile"
+        if step == failing:
+            return subprocess.CompletedProcess(command, *result)
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr("vyper_scales.semantic_diff.compiler.subprocess.run", run)
+    with pytest.raises(CompilerError, match=message):
+        compile_artifact(str(launcher), _source(tmp_path / "project"))

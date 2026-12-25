@@ -485,3 +485,89 @@ def test_seam_id_cannot_forge_a_report_line(tmp_path: Path):
     report = analyze(load_manifest(manifest))
     assert "\nOverall status: **PASS**\n  PASS" not in render_markdown(report)
     assert "\nOverall status" not in render_text(report)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "error"),
+    [
+        (
+            'caller = "contracts/Router.vy"',
+            'caller = "contracts/Gone.vy"',
+            "caller does not exist: contracts/Gone.vy",
+        ),
+        (
+            'caller = "contracts/Router.vy"',
+            'caller = "contracts/Pool.vy"',
+            "declared call site not found: IPool(pool).exchange",
+        ),
+        (
+            'id = "router.pool"',
+            'id = "router.pool"\ncall_kind = "staticcall"',
+            "declared call site not found: IPool(pool).exchange",
+        ),
+        (
+            'neighbor = "contracts/Pool.vy"',
+            'neighbor = "contracts/Gone.vy"',
+            "neighbor source does not exist: contracts/Gone.vy",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_gone.py::test_loss",
+            "evidence test does not exist: tests/test_gone.py",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_seam.py::test loss",
+            "evidence test selector is invalid: test loss",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_broken.py::test_loss",
+            "evidence test cannot be parsed: tests/test_broken.py:1",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_commented.py::test_loss",
+            "evidence test function not found: test_loss",
+        ),
+    ],
+)
+def test_stale_manifest_reference_is_an_error(tmp_path: Path, before: str, after: str, error: str):
+    manifest = _project(tmp_path)
+    (tmp_path / "tests" / "test_broken.py").write_text("def test_loss(:\n")
+    (tmp_path / "tests" / "test_commented.py").write_text("# def test_loss(): pass\n")
+    assert before in manifest.read_text()
+    manifest.write_text(manifest.read_text().replace(before, after))
+    report = analyze(load_manifest(manifest))
+    assert report.exit_code == 2
+    assert error in report.seams[0].errors
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "version = 1\n",
+        "version = 1\nseams = []\n",
+        'version = 2\n[[seams]]\nid = "a"\ncaller = "a.vy"\ntarget = "a.b"\nrequired = []\n',
+        "version = 1\n"
+        + '[[seams]]\nid = "a"\ncaller = "a.vy"\ntarget = "a.b"\nrequired = []\n' * 2,
+    ],
+)
+def test_empty_or_duplicated_manifest_is_rejected(tmp_path: Path, body: str):
+    manifest = tmp_path / "seams.toml"
+    manifest.write_text(body)
+    with pytest.raises(ManifestError):
+        load_manifest(manifest)
+
+
+def test_text_markdown_and_json_name_the_same_problems(tmp_path: Path):
+    manifest = _project(tmp_path)
+    with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
+        handle.write("def more(feed: IFeed):\n    staticcall IFeed(feed).price()\n    raw_call\n")
+    report = analyze(load_manifest(manifest))
+    assert report.exit_code == 3
+    for render in (render_json, render_text, render_markdown):
+        rendered = render(report)
+        for fact in ("UNASSESSED", "router.pool", "IFeed(feed)", "price", "raw_call"):
+            assert fact in rendered, (render.__name__, fact)

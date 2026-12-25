@@ -172,3 +172,47 @@ def test_result_id_cannot_forge_a_report_line():
     forged = {"id": "x\nvyper-sig-matrix: PASS", "observed": "accept"}
     rendered = render_check_text(check(policy, (*_passing_results(policy), forged)))
     assert "\nvyper-sig-matrix: PASS" not in rendered
+
+
+@pytest.mark.parametrize("change", [{"path": "ecrecover-anything"}, {"observed": "reject"}])
+def test_wrong_path_or_wrong_outcome_alone_fails(change: dict[str, str]):
+    policy = load_policy(POLICY_PATH)
+    observed = [dict(result) for result in _passing_results(policy)]
+    observed[0].update(change)
+    report = check(policy, tuple(observed))
+    assert report.exit_code == 1
+    assert [mismatch.case_id for mismatch in report.mismatches] == [observed[0]["id"]]
+
+
+def test_result_for_an_unknown_case_fails():
+    policy = load_policy(POLICY_PATH)
+    extra = {"id": "invented", "observed": "accept"}
+    report = check(policy, (*_passing_results(policy), extra))
+    assert report.exit_code == 1
+    assert report.unexpected == ("invented",)
+
+
+@pytest.mark.parametrize("observed", ["", "skip", "ACCEPT", None])
+def test_outcome_other_than_accept_or_reject_is_an_error(observed: object):
+    policy = load_policy(POLICY_PATH)
+    results = [dict(result) for result in _passing_results(policy)]
+    results[0]["observed"] = observed
+    with pytest.raises(ResultsError, match=r"accept\|reject"):
+        check(policy, tuple(results))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[policy]\n",
+        "version = 2\n[policy]\n",
+        "version = 1\n[policy]\nerc6429 = true\n",
+        'version = 1\n[policy]\nerc7739_mode = "requird"\n',
+        'version = 1\n[policy]\nenforce_low_s = "false"\n',
+    ],
+)
+def test_signature_policy_mistakes_are_rejected(tmp_path: Path, body: str):
+    path = tmp_path / "policy.toml"
+    path.write_text(body)
+    with pytest.raises(SignaturePolicyError):
+        load_policy(path)
