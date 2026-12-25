@@ -559,3 +559,18 @@ def test_bare_compiler_name_is_found_through_path(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     artifact = compile_artifact("fakevyper", _source(tmp_path / "project"))
     assert artifact["compiler"]["version"] == "wanted"
+
+
+def test_compile_arguments_are_accepted_by_vyper_0_3_10(tmp_path: Path):
+    launcher = _fake_compiler(tmp_path / "bin", "0.3.10")
+    compile_artifact(str(launcher), _source(tmp_path / "project"), optimize="codesize")
+    arguments = (tmp_path / "bin" / "calls").read_text()
+    assert "--optimize codesize" in arguments
+    assert " -O " not in arguments
+
+
+def test_constructor_listed_by_vyper_0_3_is_not_a_selector_change(tmp_path: Path):
+    old = _base_artifact()
+    old["contract"]["method_identifiers"]["__init__(address)"] = "0x12345679"
+    left, right = _write_pair(tmp_path, old, _base_artifact())
+    assert compare(load_artifact(left), load_artifact(right)).differences == ()

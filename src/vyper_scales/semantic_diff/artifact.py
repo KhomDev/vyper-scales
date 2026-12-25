@@ -8,6 +8,7 @@ from typing import Any
 from ..strict_json import loads
 from .models import Artifact
 
+CONSTRUCTOR_IDENTIFIER_PREFIX = "__init__("
 RUNTIME_BYTECODE = re.compile(r"(?:0x)?(?:[0-9a-fA-F]{2})+")
 
 
@@ -106,7 +107,11 @@ def load_artifact(path: str | Path) -> Artifact:
         compiler=compiler,
         source=source,
         abi=tuple(abi),
-        method_identifiers=dict(methods),
+        method_identifiers={
+            signature: selector
+            for signature, selector in methods.items()
+            if not signature.startswith(CONSTRUCTOR_IDENTIFIER_PREFIX)
+        },
         storage_layout=layout,
         bytecode_runtime=bytecode,
         bytecode_creation=creation,

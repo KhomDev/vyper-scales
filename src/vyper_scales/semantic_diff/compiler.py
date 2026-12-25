@@ -72,7 +72,7 @@ def compile_artifact(
         "combined_json",
         "--evm-version",
         evm_version,
-        "-O",
+        "--optimize",
         optimize,
         "-p",
         str(root),
