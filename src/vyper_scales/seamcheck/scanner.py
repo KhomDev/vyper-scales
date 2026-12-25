@@ -9,7 +9,15 @@ from pathlib import Path
 from .manifest import ManifestError
 from .models import CallSite, Manifest, UnassessedCall
 
-KEYWORD = re.compile(r"\b(?P<kind>extcall|staticcall|raw_call)\b")
+CALL_BUILTINS = (
+    "raw_call",
+    "send",
+    "raw_create",
+    "create_from_blueprint",
+    "create_minimal_proxy_to",
+    "create_copy_of",
+)
+KEYWORD = re.compile(rf"\b(?P<kind>extcall|staticcall|{'|'.join(CALL_BUILTINS)})\b")
 STRING_CHARACTER = "\0"
 ATTRIBUTE_CALL = re.compile(r"\.[ \t]*(?P<method>[^\W\d]\w*)\s*\(")
 DOTTED_NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
@@ -100,6 +108,14 @@ def _parse_attribute_call(text: str, code: str, index: int) -> tuple[str, str, i
     return None
 
 
+def _is_builtin_call(code: str, start: int, end: int, kind: str) -> bool:
+    before = code[:start].rstrip(" \t")
+    if before.endswith(".") or re.search(r"\bdef$", before):
+        return False
+    after = _skip_ws(code, end)
+    return kind == "raw_call" or code[after : after + 1] == "("
+
+
 def _parse_raw_target(text: str, code: str, index: int) -> str | None:
     index = _skip_ws(code, index)
     if index >= len(code) or code[index] != "(":
@@ -178,12 +194,14 @@ def _calls_in_source(relative: str, text: str) -> tuple[list[CallSite], list[Una
         kind = match.group("kind")
         line_number = _line_number(text, match.start())
         source = lines[line_number - 1].strip()
-        if kind == "raw_call":
+        if kind in CALL_BUILTINS:
+            if not _is_builtin_call(masked, match.start(), match.end(), kind):
+                continue
             target = _parse_raw_target(text, masked, match.end())
             if target is None:
                 unassessed.append(UnassessedCall(relative, line_number, kind, source))
                 continue
-            sites.append(CallSite(relative, line_number, kind, target, "raw_call", source))
+            sites.append(CallSite(relative, line_number, kind, target, kind, source))
             continue
         parsed = _parse_attribute_call(text, masked, match.end())
         if parsed is None:

@@ -382,3 +382,27 @@ def test_internal_attribute_calls_are_not_external_calls():
         "    y: uint256 = staticcall (IPool(lib.pool())).quote()\n"
     )
     assert _scan(source) == (["lib.POOL.exchange", "(IPool(lib.pool())).quote"], [])
+
+
+@pytest.mark.parametrize(
+    "builtin",
+    ["send", "raw_create", "create_from_blueprint", "create_minimal_proxy_to", "create_copy_of"],
+)
+def test_builtin_that_sends_or_creates_is_a_call_site(tmp_path: Path, builtin: str):
+    manifest = _project(tmp_path)
+    with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
+        handle.write(f"def pay(to: address):\n    {builtin}(\n        to, 1)\n")
+    report = analyze(load_manifest(manifest))
+    assert report.status == "GAP"
+    assert [f"{site.target}.{site.method}" for site in report.unregistered] == [f"to.{builtin}"]
+
+
+def test_interface_methods_named_like_a_builtin_are_not_builtin_calls():
+    source = (
+        "interface IToken:\n    def send(to: address): nonpayable\n"
+        "    def raw_call(to: address): nonpayable\n"
+        "def run(token: IToken):\n    extcall token.send(self)\n    extcall token.raw_call(self)\n"
+    )
+    assert _scan(source) == (["token.send", "token.raw_call"], [])
+    assert _scan("def run():\n    raw_call\n") == ([], ["raw_call"])
+    assert _scan("def run():\n    send()\n") == ([], ["send"])

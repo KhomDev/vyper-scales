@@ -19,7 +19,11 @@ Targets use shell-style matching against the normalized `<target>.<method>` stri
 for example `IPool(self.pool).exchange` or `*.price_oracle`. Whitespace inside the
 scanned expression is removed before matching, and a target that is character-for-character
 equal to that string matches even when it contains `[]`. A bare method name does not match
-every call of that method. `ignore_calls` patterns use the same fnmatch rules against
+every call of that method. Calls made by a builtin use the builtin as the method and its
+first argument as the target: `signer.raw_call`, `receiver.send`, and the same for
+`raw_create`, `create_from_blueprint`, `create_minimal_proxy_to`, and `create_copy_of`.
+`selfdestruct` is not scanned. `call_kind` accepts `extcall`, `staticcall`, or `raw_call`;
+leave it out for the other builtins. `ignore_calls` patterns use the same fnmatch rules against
 `path:target.method` (for example `contracts/Router.vy:IPool(self.pool).exchange`).
 Ignore patterns do not suppress calls the scanner could not classify.
 
