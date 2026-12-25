@@ -452,3 +452,19 @@ def test_misspelled_or_missing_manifest_field_is_an_error(
     manifest = _project(tmp_path)
     manifest.write_text(manifest.read_text().replace(correct, misspelled))
     assert main(["--manifest", str(manifest)]) == 2
+
+
+def test_target_and_ignore_patterns_are_case_sensitive_on_every_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("os.path.normcase", str.lower)
+    manifest = _project(tmp_path)
+    original = manifest.read_text()
+    manifest.write_text(original.replace("IPool(pool).exchange", "ipool(*.exchange"))
+    assert analyze(load_manifest(manifest)).status == "ERROR"
+    manifest.write_text(
+        original.replace("[project]", '[project]\nignore_calls = ["contracts/router.vy:*"]')
+    )
+    with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
+        handle.write("def read(feed: address):\n    staticcall IFeed(feed).price()\n")
+    assert analyze(load_manifest(manifest)).status == "GAP"
