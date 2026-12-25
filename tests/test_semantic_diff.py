@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -491,3 +493,69 @@ def test_renamed_parameter_is_reported_but_does_not_fail(tmp_path: Path):
     report = compare(load_artifact(left), load_artifact(right))
     assert report.exit_code == 0
     assert report.notes == ("ABI parameter names changed: function:f(uint256,uint256):inputs",)
+
+
+def _fake_compiler(directory: Path, version: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "C.vy": {
+            "abi": [],
+            "method_identifiers": {},
+            "layout": {"storage_layout": {}},
+            "bytecode_runtime": "0x00",
+        }
+    }
+    script = directory / "fake.py"
+    script.write_text(
+        "import sys\n"
+        f"print({version!r} if '--version' in sys.argv else {json.dumps(payload)!r})\n"
+        f"print({version!r}, *sys.argv[1:], file=open({str(directory / 'calls')!r}, 'a'))\n"
+    )
+    if os.name == "nt":
+        launcher = directory / "fakevyper.bat"
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\n')
+    else:
+        launcher = directory / "fakevyper"
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        launcher.chmod(0o755)
+    return launcher
+
+
+def _source(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    source = directory / "C.vy"
+    source.write_text("# pragma version ~=0.4.3\n")
+    return source
+
+
+def test_relative_compiler_is_not_looked_up_inside_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    launcher = _fake_compiler(tmp_path / "bin", "wanted")
+    _fake_compiler(tmp_path / "project" / "bin", "planted")
+    source = _source(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    artifact = compile_artifact(f"bin/{launcher.name}", source)
+    assert artifact["compiler"]["version"] == "wanted"
+    assert Path(artifact["compiler"]["executable"]).samefile(launcher)
+    assert not (tmp_path / "project" / "bin" / "calls").exists()
+
+
+@pytest.mark.parametrize("search_path", ["{elsewhere}", "", "{elsewhere}{sep}"])
+def test_bare_compiler_name_is_never_taken_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_path: str
+):
+    launcher = _fake_compiler(tmp_path, "planted")
+    source = _source(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", search_path.format(elsewhere=tmp_path / "none", sep=os.pathsep))
+    for name in ("fakevyper", launcher.name):
+        with pytest.raises(CompilerError, match="not found"):
+            compile_artifact(name, source)
+
+
+def test_bare_compiler_name_is_found_through_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _fake_compiler(tmp_path / "bin", "wanted")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    artifact = compile_artifact("fakevyper", _source(tmp_path / "project"))
+    assert artifact["compiler"]["version"] == "wanted"

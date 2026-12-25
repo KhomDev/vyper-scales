@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -32,13 +33,22 @@ def _run(
 
 
 def _executable(value: str) -> str:
-    resolved = shutil.which(value)
-    if resolved is None:
-        candidate = Path(value).resolve()
-        if not candidate.is_file():
-            raise CompilerError(f"compiler executable not found: {value}")
-        resolved = str(candidate)
-    return resolved
+    if os.path.dirname(value):
+        candidates = [os.path.abspath(value)]
+    else:
+        directories = os.environ.get("PATH", os.defpath).split(os.pathsep)
+        candidates = [
+            os.path.join(os.path.abspath(directory), value)
+            for directory in directories
+            if directory
+        ]
+    for candidate in candidates:
+        resolved = shutil.which(candidate)
+        if resolved is not None:
+            return resolved
+    if os.path.dirname(value) and Path(value).is_file():
+        return os.path.abspath(value)
+    raise CompilerError(f"compiler executable not found: {value}")
 
 
 def compile_artifact(
