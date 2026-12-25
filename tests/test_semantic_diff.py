@@ -441,3 +441,53 @@ def test_values_of_different_json_types_differ(
     first, second = _write_pair(tmp_path, artifact(left), artifact(right))
     report = compare(load_artifact(first), load_artifact(second))
     assert [difference.category for difference in report.differences] == [place]
+
+
+def _function_abi(inputs: list[dict], outputs: list[dict]) -> dict:
+    raw = _base_artifact()
+    raw["contract"]["abi"] = [
+        {
+            "type": "function",
+            "name": "f",
+            "inputs": inputs,
+            "outputs": outputs,
+            "stateMutability": "view",
+        }
+    ]
+    return raw
+
+
+def _uints(*names: str) -> list[dict]:
+    return [{"name": name, "type": "uint256"} for name in names]
+
+
+def _struct(*names: str) -> list[dict]:
+    return [{"name": "", "type": "tuple", "components": _uints(*names)}]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "path"),
+    [
+        ((_uints("a", "b"), []), (_uints("b", "a"), []), "inputs-order"),
+        ((_uints("a", "b"), []), (_uints("b", "c"), []), "inputs-order"),
+        (([], _struct("a", "b")), ([], _struct("b", "a")), "outputs-order"),
+        ((_struct("a", "b"), []), (_struct("b", "a"), []), "inputs-order"),
+    ],
+)
+def test_reordered_parameters_of_one_type_are_breaking(
+    tmp_path: Path, before: tuple, after: tuple, path: str
+):
+    left, right = _write_pair(tmp_path, _function_abi(*before), _function_abi(*after))
+    report = compare(load_artifact(left), load_artifact(right))
+    assert report.exit_code == 1
+    assert [difference.category for difference in report.differences] == ["abi"]
+    assert report.differences[0].path.endswith(path)
+
+
+def test_renamed_parameter_is_reported_but_does_not_fail(tmp_path: Path):
+    left, right = _write_pair(
+        tmp_path, _function_abi(_uints("a", "b"), []), _function_abi(_uints("a", "c"), [])
+    )
+    report = compare(load_artifact(left), load_artifact(right))
+    assert report.exit_code == 0
+    assert report.notes == ("ABI parameter names changed: function:f(uint256,uint256):inputs",)

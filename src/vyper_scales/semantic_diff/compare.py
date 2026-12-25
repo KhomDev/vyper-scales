@@ -31,8 +31,8 @@ def _event_indexed(parameter: dict[str, Any]) -> bool:
     return indexed
 
 
-def _abi_index(abi: tuple[dict[str, Any], ...]) -> dict[str, dict[str, Any]]:
-    indexed: dict[str, dict[str, Any]] = {}
+def _abi_entries(abi: tuple[dict[str, Any], ...]) -> dict[str, dict[str, Any]]:
+    entries: dict[str, dict[str, Any]] = {}
     for item in abi:
         if not isinstance(item, dict):
             raise ArtifactError("ABI entries must be objects")
@@ -48,8 +48,15 @@ def _abi_index(abi: tuple[dict[str, Any], ...]) -> dict[str, dict[str, Any]]:
             raise ArtifactError("ABI inputs and outputs must be arrays")
         signature = f"{name}({','.join(_abi_type(value) for value in inputs)})"
         key = f"{kind}:{signature}"
-        if key in indexed:
+        if key in entries:
             raise ArtifactError(f"duplicate ABI entry: {key}")
+        entries[key] = item
+    return entries
+
+
+def _abi_index(abi: tuple[dict[str, Any], ...]) -> dict[str, dict[str, Any]]:
+    indexed: dict[str, dict[str, Any]] = {}
+    for key, item in _abi_entries(abi).items():
         mutability = item.get("stateMutability", "")
         anonymous = item.get("anonymous", False)
         if not isinstance(mutability, str):
@@ -58,11 +65,52 @@ def _abi_index(abi: tuple[dict[str, Any], ...]) -> dict[str, dict[str, Any]]:
             raise ArtifactError("anonymous must be a boolean")
         indexed[key] = {
             "stateMutability": mutability,
-            "outputs": [_abi_type(value) for value in outputs],
+            "outputs": [_abi_type(value) for value in item.get("outputs", [])],
             "anonymous": anonymous,
-            "indexed": [_event_indexed(value) for value in inputs] if kind == "event" else [],
+            "indexed": [_event_indexed(value) for value in item.get("inputs", [])]
+            if item.get("type") == "event"
+            else [],
         }
     return indexed
+
+
+def _parameter_name(parameter: dict[str, Any]) -> str:
+    name = parameter.get("name", "")
+    if not isinstance(name, str):
+        raise ArtifactError("ABI parameter name must be a string")
+    return name
+
+
+def _named_shape(parameters: list[dict[str, Any]]) -> list[Any]:
+    return [
+        [_parameter_name(parameter), _named_shape(parameter.get("components", []))]
+        for parameter in parameters
+    ]
+
+
+def _has_moved_name(left: list[Any], right: list[Any]) -> bool:
+    right_positions = {name: index for index, (name, _) in enumerate(right) if name}
+    if any(right_positions.get(name, index) != index for index, (name, _) in enumerate(left)):
+        return True
+    return any(_has_moved_name(a[1], b[1]) for a, b in zip(left, right, strict=False))
+
+
+def _abi_name_changes(
+    baseline: tuple[dict[str, Any], ...], candidate: tuple[dict[str, Any], ...]
+) -> tuple[list[Difference], list[str]]:
+    left_entries = _abi_entries(baseline)
+    right_entries = _abi_entries(candidate)
+    moved: list[Difference] = []
+    renamed: list[str] = []
+    for key in sorted(set(left_entries) & set(right_entries)):
+        for side in ("inputs", "outputs"):
+            left = _named_shape(left_entries[key].get(side, []))
+            right = _named_shape(right_entries[key].get(side, []))
+            if _has_moved_name(left, right):
+                moved.append(Difference("abi", f"{key}:{side}-order", "breaking", left, right))
+            elif left != right:
+                renamed.append(f"{key}:{side}")
+    return moved, renamed
 
 
 def _clean_trace(value: dict[str, Any], ignored: frozenset[str]) -> dict[str, Any]:
@@ -119,6 +167,8 @@ def compare(baseline: Artifact, candidate: Artifact, policy: Policy | None = Non
             "breaking",
         )
     )
+    moved_parameters, renamed_parameters = _abi_name_changes(baseline.abi, candidate.abi)
+    differences.extend(moved_parameters)
     differences.extend(
         _mapping_differences(
             "selectors",
@@ -218,6 +268,8 @@ def compare(baseline: Artifact, candidate: Artifact, policy: Policy | None = Non
         notes.append("no execution traces were present on either side")
     elif vacuous and behavior_status == "UNASSESSED":
         notes.append("one or more traces contain no comparable fields")
+    if renamed_parameters:
+        notes.append(f"ABI parameter names changed: {', '.join(renamed_parameters)}")
     bytecode_paths = {
         difference.path for difference in differences if difference.category == "bytecode"
     }

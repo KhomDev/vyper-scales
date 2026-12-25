@@ -61,7 +61,9 @@ accepts Vyper `combined_json` keys including `abi`, `method_identifiers`, `layou
 `abi`, `method_identifiers`, storage layout (`layout` or `storage_layout`), and runtime
 bytecode (`bytecode_runtime` or `deployed_bytecode`) must be present. An omitted field is
 an error, not an empty value. Runtime bytecode must be non-empty hexadecimal. Duplicate ABI signatures are an error. Event `indexed` flags
-are part of the ABI comparison. Tuple types must include `components`.
+are part of the ABI comparison. A parameter, output, or tuple component whose name moves to
+another position is an ABI difference even when the types are the same. A pure rename is a
+note. Tuple types must include `components`.
 
 Creation bytecode (`bytecode`) and `integrity` are compared when present and are
 informational unless policy `fail_on` includes `bytecode` or `integrity`. Two artifacts

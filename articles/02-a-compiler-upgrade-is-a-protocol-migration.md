@@ -120,7 +120,9 @@ error:Unauthorized(address)
 
 For functions it compares mutability and output types. For events it also compares which
 inputs are `indexed`. For tuple inputs it recursively canonicalizes component types. A
-renamed input parameter does not matter to the selector; a changed tuple component does.
+renamed input parameter does not matter to the selector, so it is only a note; a changed
+tuple component does. Two parameters of one type that trade places keep the selector and
+change its meaning, so that is an ABI difference.
 An omitted ABI, selector map, storage layout, or runtime bytecode is an error, not an
 empty match. Duplicate ABI signatures are an error.
 
