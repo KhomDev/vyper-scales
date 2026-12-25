@@ -19,7 +19,7 @@ CALL_BUILTINS = (
 )
 KEYWORD = re.compile(rf"\b(?P<kind>extcall|staticcall|{'|'.join(CALL_BUILTINS)})\b")
 STRING_CHARACTER = "\0"
-ATTRIBUTE_CALL = re.compile(r"\.[ \t]*(?P<method>[^\W\d]\w*)\s*\(")
+ATTRIBUTE_CALL = re.compile(r"\.\s*(?P<method>[^\W\d]\w*)\s*\(")
 DOTTED_NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
 IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+[.\w]+[ \t]+)?import[ \t]+(?:\((?P<group>[^)]*)\)|(?P<names>[^\n]+))",
@@ -152,7 +152,7 @@ def _imported_names(code: str) -> frozenset[str]:
 
 
 def _receiver_start(code: str, dot: int) -> int:
-    index = dot
+    index = len(code[:dot].rstrip())
     while index > 0:
         char = code[index - 1]
         if char in OPENING:
@@ -213,8 +213,8 @@ def _calls_in_source(relative: str, text: str) -> tuple[list[CallSite], list[Una
     imported = _imported_names(masked)
     for match in ATTRIBUTE_CALL.finditer(masked):
         dot = match.start()
-        receiver = masked[_receiver_start(masked, dot) : dot]
-        if dot in classified_dots or not receiver:
+        receiver = masked[_receiver_start(masked, dot) : dot].rstrip()
+        if dot in classified_dots:
             continue
         if not _is_internal_receiver(receiver, match.group("method"), imported):
             line_number = _line_number(text, dot)

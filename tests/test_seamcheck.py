@@ -360,6 +360,9 @@ def test_source_that_cannot_be_tokenized_is_an_error():
         "pool.exchange(1)",
         "IStack(self.pool).pop()",
         "IPool(\n        self.pool\n    ).exchange(1)",
+        "(IPool(self.pool)\n        .exchange(1))",
+        "(IPool(self.pool).\n        exchange(1))",
+        "self.pool .exchange(1)",
     ],
 )
 def test_vyper_0_3_call_without_a_keyword_is_unassessed(call: str):
@@ -374,7 +377,7 @@ def test_internal_attribute_calls_are_not_external_calls():
         "from . import sibling as near, other\n"
         "from pkg import (\n    grouped,\n    renamed as inner,  # lib2\n)\n"
         "def run():\n"
-        "    self.step()\n"
+        "    self.step()\n    self .step()\n    (lib\n        .go())\n"
         "    self.items.append(1)\n"
         "    lib.go(self.items.pop())\n"
         "    nested.go()\n    near.deep.go()\n    other.go()\n    grouped.go()\n    inner.go()\n"
