@@ -349,7 +349,7 @@ The seam is where assumptions become money. Treat it as the security boundary.
 
 ---
 
-*Tool: `seamcheck` in Vyper Scales. Python 3.12+,
-MITNC-1.0 licensed, no RPC, no signing, no broadcast. The included example contains both the
+*Tool: `seamcheck` in Vyper Scales. Python 3.12+, MITNC-1.1
+licensed, no RPC, no signing, no broadcast. The included example contains both the
 friendly fixture that hides the decimal bug and the adversarial fixture that exposes the
 relevant dimensions.*

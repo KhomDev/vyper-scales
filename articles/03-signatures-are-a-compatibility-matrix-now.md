@@ -432,6 +432,6 @@ Signatures are a compatibility matrix now. Ship the matrix with the verifier.
 ---
 
 *Tool: `vyper-sig-matrix` in Vyper Scales. Python
-3.12+, MITNC-1.0 licensed, no RPC, no signing, no broadcast. The included Vyper 0.4.3 router
+3.12+, MITNC-1.1 licensed, no RPC, no signing, no broadcast. The included Vyper 0.4.3 router
 compiles and covers ERC-1271 plus code-bearing EOA fallback; ERC-6492 deployment and
 ERC-7739 rehashing remain explicitly outside that minimal contract.*
