@@ -9,10 +9,10 @@ DOCUMENTS = [ROOT / "README.md", *sorted((ROOT / "articles").glob("*.md"))]
 
 def test_documents_name_the_license_the_project_declares():
     declared = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'license = "LicenseRef-MITNC-1.0"' in declared
+    assert 'license = "LicenseRef-MITNC-1.1"' in declared
     for document in DOCUMENTS:
         text = document.read_text(encoding="utf-8")
-        assert "MITNC-1.0" in text, document.name
+        assert "MITNC-1.1" in text, document.name
         assert not re.search(r"\bMIT\s+licensed", text), document.name
 
 
