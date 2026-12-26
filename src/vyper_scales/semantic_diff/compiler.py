@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
+from ..strict_json import loads
 from .artifact import ArtifactError, _contract_payload, _merge_settings
 
 
@@ -31,13 +33,26 @@ def _run(
 
 
 def _executable(value: str) -> str:
-    resolved = shutil.which(value)
-    if resolved is None:
-        candidate = Path(value).resolve()
-        if not candidate.is_file():
-            raise CompilerError(f"compiler executable not found: {value}")
-        resolved = str(candidate)
-    return resolved
+    if os.path.dirname(value):
+        candidates = [os.path.abspath(value)]
+    else:
+        directories = os.environ.get("PATH", os.defpath).split(os.pathsep)
+        candidates = [
+            os.path.join(os.path.abspath(directory), value)
+            for directory in directories
+            if directory
+        ]
+    for candidate in candidates:
+        resolved = shutil.which(candidate)
+        if resolved is not None:
+            return resolved
+    if os.path.dirname(value) and Path(value).is_file():
+        return os.path.abspath(value)
+    raise CompilerError(f"compiler executable not found: {value}")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def compile_artifact(
@@ -61,12 +76,13 @@ def compile_artifact(
         "combined_json",
         "--evm-version",
         evm_version,
-        "-O",
+        "--optimize",
         optimize,
         "-p",
         str(root),
         str(source_path),
     ]
+    source_digest = _sha256(source_path)
     completed = _run(command, cwd=root, timeout=120)
     if completed.returncode != 0:
         message = completed.stderr.strip() or completed.stdout.strip()
@@ -82,6 +98,8 @@ def compile_artifact(
     except ArtifactError as exc:
         raise CompilerError(str(exc)) from exc
 
+    if _sha256(source_path) != source_digest:
+        raise CompilerError(f"source changed while it was compiled: {source_path}")
     version_result = _run([executable, "--version"], timeout=10)
     if version_result.returncode != 0:
         message = version_result.stderr.strip() or version_result.stdout.strip()
@@ -92,7 +110,7 @@ def compile_artifact(
     trace_values: list[dict[str, Any]] = []
     if traces:
         try:
-            loaded = json.loads(Path(traces).read_text(encoding="utf-8"))
+            loaded = loads(Path(traces).read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise CompilerError(f"invalid trace JSON: {exc}") from exc
         trace_values = loaded.get("traces", loaded) if isinstance(loaded, dict) else loaded
@@ -117,7 +135,7 @@ def compile_artifact(
         "compiler": compiler_meta,
         "source": {
             "path": source_path.relative_to(root).as_posix(),
-            "sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+            "sha256": source_digest,
         },
         "contract": contract,
         "traces": trace_values,

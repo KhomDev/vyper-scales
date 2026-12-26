@@ -71,8 +71,8 @@ the mock. If the mock says six decimals equal eighteen decimals, every generated
 inherits the lie.
 
 Vyper makes external interactions unusually visible through explicit `extcall` and
-`staticcall` syntax. The [language documentation](https://docs.vyperlang.org/en/stable/control-structures.html)
-describes those calls as part of the contract interface. That visibility is useful, but
+`staticcall` syntax. The [language documentation](https://docs.vyperlang.org/en/stable/interfaces.html)
+requires one of the two keywords before every interface call. That visibility is useful, but
 visibility is not coverage. A reviewer can find the call; a coverage manifest must still
 state what can go wrong at it.
 
@@ -278,7 +278,7 @@ dangerous convenience: silently upgrading a fixture into a production claim.
 
 The shortest workflow that has held up for me is:
 
-1. Scan every `extcall`, `staticcall`, and `raw_call`.
+1. Scan every `extcall`, `staticcall`, and `raw_call`, and the builtins that send or create.
 2. Register calls that cross a trust, repository, unit, or value boundary.
 3. Write the invariant in units, not prose. For example:
    `usdc_in == tare_out * price / 1e12 + bounded_loss`.
@@ -294,7 +294,7 @@ place.
 
 ## What a PASS does not mean
 
-`seamcheck` validates the relationship between four things:
+`seamcheck` validates the relationship between five things:
 
 - a declared call site;
 - a required set of threat dimensions;
@@ -308,8 +308,9 @@ modules. It does not prove that a fixture matches production. It cannot discover
 assumptions that were never written down.
 
 A call written with `extcall`, `staticcall`, or `raw_call` that the scanner cannot
-classify is `UNASSESSED` and fails the gate. It is not treated as absent. The same failure
-applies when a scanned file resolves outside the manifest directory.
+classify is `UNASSESSED` and fails the gate. It is not treated as absent. A Vyper 0.3 call,
+which has no keyword, is `UNASSESSED` too. A scanned file that resolves outside the manifest
+directory is an error, which also fails the gate.
 
 A malicious author can write `covers = ["everything"]` beside an empty test. No static
 format can cure a dishonest review process.

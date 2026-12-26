@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 
+from ..report_output import single_line
 from .models import CheckReport, MatrixCase, SignaturePolicy
 from .policy import fingerprint
 
@@ -55,7 +56,7 @@ def render_check_text(report: CheckReport) -> str:
     if report.missing:
         lines.append(f"  missing: {', '.join(report.missing)}")
     if report.unexpected:
-        lines.append(f"  unexpected: {', '.join(report.unexpected)}")
+        lines.append(f"  unexpected: {single_line(', '.join(report.unexpected))}")
     for mismatch in report.mismatches:
         lines.append(
             f"  MISMATCH {mismatch.case_id}: expected={mismatch.expected} "
@@ -63,6 +64,7 @@ def render_check_text(report: CheckReport) -> str:
         )
         if mismatch.observed_path:
             lines.append(
-                f"      path expected={mismatch.expected_path} observed={mismatch.observed_path}"
+                f"      path expected={mismatch.expected_path} "
+                f"observed={single_line(mismatch.observed_path)}"
             )
     return "\n".join(lines) + "\n"

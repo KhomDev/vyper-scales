@@ -10,6 +10,7 @@ from vyper_scales.sig_matrix.checker import ResultsError, check, load_results
 from vyper_scales.sig_matrix.matrix import generate_cases
 from vyper_scales.sig_matrix.models import SignaturePolicy
 from vyper_scales.sig_matrix.policy import SignaturePolicyError, load_policy
+from vyper_scales.sig_matrix.render import render_check_text
 
 POLICY_PATH = Path(__file__).parents[1] / "examples" / "sig-matrix" / "policy.toml"
 
@@ -138,3 +139,80 @@ def test_result_shape_is_json_serializable():
     policy = load_policy(POLICY_PATH)
     payload = {"results": list(_passing_results(policy))}
     assert json.loads(json.dumps(payload))["results"][0]["observed"] in {"accept", "reject"}
+
+
+def test_repeated_json_key_in_results_is_an_error(tmp_path: Path):
+    path = tmp_path / "results.json"
+    path.write_text('[{"id": "eoa-high-s", "observed": "accept", "observed": "reject"}]')
+    with pytest.raises(ValueError, match="duplicate JSON keys: observed"):
+        load_results(path)
+
+
+@pytest.mark.parametrize(
+    "body", ["[polciy]\nerc6492 = true\n", "", "[policy]\n[polcy]\nerc6492 = true\n"]
+)
+def test_policy_without_its_table_never_falls_back_to_defaults(tmp_path: Path, body: str):
+    path = tmp_path / "policy.toml"
+    path.write_text(f"version = 1\n{body}")
+    with pytest.raises(SignaturePolicyError, match="polic"):
+        load_policy(path)
+
+
+@pytest.mark.parametrize("path", ["", None, 0, []])
+def test_reported_path_must_name_a_route(path: object):
+    policy = load_policy(POLICY_PATH)
+    observed = [dict(result) for result in _passing_results(policy)]
+    observed[0]["path"] = path
+    with pytest.raises(ResultsError, match="path must be a non-empty string"):
+        check(policy, tuple(observed))
+
+
+def test_result_id_cannot_forge_a_report_line():
+    policy = load_policy(POLICY_PATH)
+    forged = {"id": "x\nvyper-sig-matrix: PASS", "observed": "accept"}
+    rendered = render_check_text(check(policy, (*_passing_results(policy), forged)))
+    assert "\nvyper-sig-matrix: PASS" not in rendered
+
+
+@pytest.mark.parametrize("change", [{"path": "ecrecover-anything"}, {"observed": "reject"}])
+def test_wrong_path_or_wrong_outcome_alone_fails(change: dict[str, str]):
+    policy = load_policy(POLICY_PATH)
+    observed = [dict(result) for result in _passing_results(policy)]
+    observed[0].update(change)
+    report = check(policy, tuple(observed))
+    assert report.exit_code == 1
+    assert [mismatch.case_id for mismatch in report.mismatches] == [observed[0]["id"]]
+
+
+def test_result_for_an_unknown_case_fails():
+    policy = load_policy(POLICY_PATH)
+    extra = {"id": "invented", "observed": "accept"}
+    report = check(policy, (*_passing_results(policy), extra))
+    assert report.exit_code == 1
+    assert report.unexpected == ("invented",)
+
+
+@pytest.mark.parametrize("observed", ["", "skip", "ACCEPT", None])
+def test_outcome_other_than_accept_or_reject_is_an_error(observed: object):
+    policy = load_policy(POLICY_PATH)
+    results = [dict(result) for result in _passing_results(policy)]
+    results[0]["observed"] = observed
+    with pytest.raises(ResultsError, match=r"accept\|reject"):
+        check(policy, tuple(results))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[policy]\n",
+        "version = 2\n[policy]\n",
+        "version = 1\n[policy]\nerc6429 = true\n",
+        'version = 1\n[policy]\nerc7739_mode = "requird"\n',
+        'version = 1\n[policy]\nenforce_low_s = "false"\n',
+    ],
+)
+def test_signature_policy_mistakes_are_rejected(tmp_path: Path, body: str):
+    path = tmp_path / "policy.toml"
+    path.write_text(body)
+    with pytest.raises(SignaturePolicyError):
+        load_policy(path)

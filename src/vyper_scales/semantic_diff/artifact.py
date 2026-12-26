@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
+from ..strict_json import loads
 from .models import Artifact
+
+CONSTRUCTOR_IDENTIFIER_PREFIX = "__init__("
+RUNTIME_BYTECODE = re.compile(r"(?:0x)?(?:[0-9a-fA-F]{2})+")
 
 
 class ArtifactError(ValueError):
@@ -29,13 +34,15 @@ def _contract_payload(raw: dict[str, Any]) -> dict[str, Any]:
 def load_artifact(path: str | Path) -> Artifact:
     artifact_path = Path(path).resolve()
     try:
-        raw = json.loads(artifact_path.read_text(encoding="utf-8"))
+        raw = loads(artifact_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ArtifactError(f"invalid JSON in {artifact_path}: {exc}") from exc
     except UnicodeDecodeError as exc:
         raise ArtifactError(f"artifact is not valid UTF-8: {artifact_path}") from exc
     if not isinstance(raw, dict):
         raise ArtifactError("artifact root must be a JSON object")
+    if "schema_version" in raw and raw["schema_version"] != 1:
+        raise ArtifactError("artifact schema_version must be 1")
     payload = _contract_payload(raw)
 
     missing: list[str] = []
@@ -76,6 +83,8 @@ def load_artifact(path: str | Path) -> Artifact:
         else payload["deployed_bytecode"],
         "bytecode_runtime",
     )
+    if not RUNTIME_BYTECODE.fullmatch(bytecode):
+        raise ArtifactError("bytecode_runtime must be non-empty hexadecimal")
     creation = ""
     if "bytecode" in payload:
         creation = _bytecode_string(payload["bytecode"], "bytecode")
@@ -98,7 +107,11 @@ def load_artifact(path: str | Path) -> Artifact:
         compiler=compiler,
         source=source,
         abi=tuple(abi),
-        method_identifiers=dict(methods),
+        method_identifiers={
+            signature: selector
+            for signature, selector in methods.items()
+            if not signature.startswith(CONSTRUCTOR_IDENTIFIER_PREFIX)
+        },
         storage_layout=layout,
         bytecode_runtime=bytecode,
         bytecode_creation=creation,

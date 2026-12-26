@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ast
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 
 from .models import CallSite, Manifest, Report, Seam, SeamResult
 from .scanner import scan
@@ -14,7 +14,7 @@ def _matches(seam: Seam, site: CallSite) -> bool:
         return False
     full = f"{site.target}.{site.method}"
     # Exact equality first so literal brackets in targets are not fnmatch classes.
-    return full == seam.target or fnmatch(full, seam.target)
+    return full == seam.target or fnmatchcase(full, seam.target)
 
 
 def _selector_parts(selector: str) -> list[str] | None:
@@ -72,7 +72,7 @@ def _evidence_error(root, test: str) -> str | None:
 
 
 def _ignored(manifest: Manifest, site: CallSite) -> bool:
-    return any(fnmatch(site.key, pattern) for pattern in manifest.ignore_calls)
+    return any(fnmatchcase(site.key, pattern) for pattern in manifest.ignore_calls)
 
 
 def analyze(manifest: Manifest) -> Report:

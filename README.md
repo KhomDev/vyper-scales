@@ -45,10 +45,12 @@ uv run vyper-sig-matrix generate \
 
 - A `seamcheck` PASS proves that declared evidence files exist, Python test selectors
   name functions or classes in those files, and the declared threat dimensions are covered.
-  It does not prove the test itself is correct. Calls the scanner cannot classify are
-  `UNASSESSED`, not absent.
+  It does not prove the test itself is correct, or that it runs: a skipped or empty test
+  still counts. Calls the scanner cannot classify are `UNASSESSED`, not absent. Modules
+  outside the declared sources are not scanned.
 - A semantic-diff PASS proves equality over the captured artifacts and traces. It is
-  not a proof of compiler equivalence over all possible inputs.
+  not a proof of compiler equivalence over all possible inputs. Vyper's layout output does
+  not show the fields of a struct, so a reordered field can pass unless a trace catches it.
 - A signature-matrix PASS proves the adapter results match the selected policy. It is
   not a cryptographic audit of a wallet implementation.
 

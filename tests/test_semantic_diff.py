@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from vyper_scales.semantic_diff.compare import compare
 from vyper_scales.semantic_diff.compiler import CompilerError, compile_artifact
 from vyper_scales.semantic_diff.models import Policy
 from vyper_scales.semantic_diff.policy import PolicyError, load_policy
+from vyper_scales.semantic_diff.render import render_markdown, render_text
 
 FIXTURES = Path(__file__).parents[1] / "examples" / "semantic-diff"
 
@@ -278,7 +281,7 @@ def test_settings_dict_is_part_of_compiler_metadata(tmp_path: Path):
             "abi": [],
             "method_identifiers": {},
             "layout": {},
-            "bytecode_runtime": "0x",
+            "bytecode_runtime": "0x00",
             "settings_dict": {"evm_version": "prague", "experimental_codegen": False},
         },
     }
@@ -393,3 +396,363 @@ def test_raw_vyper_combined_json_is_accepted(tmp_path: Path):
     artifact = load_artifact(path)
     assert artifact.compiler["version"] == "0.4.3"
     assert artifact.bytecode_runtime == "0x00"
+
+
+@pytest.mark.parametrize("bytecode", ["", "0x", "0x0", "not compiled", {"bytecode": ""}])
+def test_runtime_bytecode_without_code_is_an_error(tmp_path: Path, bytecode: object):
+    raw = _base_artifact()
+    raw["contract"]["bytecode_runtime"] = bytecode
+    path = tmp_path / "empty.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ArtifactError, match="non-empty hexadecimal"):
+        load_artifact(path)
+
+
+@pytest.mark.parametrize("version", [0, 2, "1", None])
+def test_other_schema_versions_are_an_error(tmp_path: Path, version: object):
+    raw = _base_artifact()
+    raw["schema_version"] = version
+    path = tmp_path / "version.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ArtifactError, match="schema_version"):
+        load_artifact(path)
+
+
+def test_repeated_json_key_is_an_error(tmp_path: Path):
+    text = json.dumps(_base_artifact())
+    path = tmp_path / "repeated.json"
+    path.write_text(text[:-1] + ', "traces": []}')
+    with pytest.raises(ValueError, match="duplicate JSON keys: traces"):
+        load_artifact(path)
+
+
+@pytest.mark.parametrize(("left", "right"), [(True, 1), (False, 0), (1, 1.0)])
+@pytest.mark.parametrize("place", ["traces", "storage", "compiler", "source"])
+def test_values_of_different_json_types_differ(
+    tmp_path: Path, left: object, right: object, place: str
+):
+    def artifact(value: object) -> dict:
+        raw = _base_artifact()
+        if place == "traces":
+            raw["traces"][0]["state"]["value"] = [value]
+        elif place == "storage":
+            raw["contract"]["layout"] = {"storage_layout": {"x": {"slot": value}}}
+        else:
+            raw[place]["extra"] = value
+        return raw
+
+    first, second = _write_pair(tmp_path, artifact(left), artifact(right))
+    report = compare(load_artifact(first), load_artifact(second))
+    assert [difference.category for difference in report.differences] == [place]
+
+
+def _function_abi(inputs: list[dict], outputs: list[dict]) -> dict:
+    raw = _base_artifact()
+    raw["contract"]["abi"] = [
+        {
+            "type": "function",
+            "name": "f",
+            "inputs": inputs,
+            "outputs": outputs,
+            "stateMutability": "view",
+        }
+    ]
+    return raw
+
+
+def _uints(*names: str) -> list[dict]:
+    return [{"name": name, "type": "uint256"} for name in names]
+
+
+def _struct(*names: str) -> list[dict]:
+    return [{"name": "", "type": "tuple", "components": _uints(*names)}]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "path"),
+    [
+        ((_uints("a", "b"), []), (_uints("b", "a"), []), "inputs-order"),
+        ((_uints("a", "b"), []), (_uints("b", "c"), []), "inputs-order"),
+        (([], _struct("a", "b")), ([], _struct("b", "a")), "outputs-order"),
+        ((_struct("a", "b"), []), (_struct("b", "a"), []), "inputs-order"),
+    ],
+)
+def test_reordered_parameters_of_one_type_are_breaking(
+    tmp_path: Path, before: tuple, after: tuple, path: str
+):
+    left, right = _write_pair(tmp_path, _function_abi(*before), _function_abi(*after))
+    report = compare(load_artifact(left), load_artifact(right))
+    assert report.exit_code == 1
+    assert [difference.category for difference in report.differences] == ["abi"]
+    assert report.differences[0].path.endswith(path)
+
+
+def test_renamed_parameter_is_reported_but_does_not_fail(tmp_path: Path):
+    left, right = _write_pair(
+        tmp_path, _function_abi(_uints("a", "b"), []), _function_abi(_uints("a", "c"), [])
+    )
+    report = compare(load_artifact(left), load_artifact(right))
+    assert report.exit_code == 0
+    assert report.notes == ("ABI parameter names changed: function:f(uint256,uint256):inputs",)
+
+
+def _fake_compiler(directory: Path, version: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "C.vy": {
+            "abi": [],
+            "method_identifiers": {},
+            "layout": {"storage_layout": {}},
+            "bytecode_runtime": "0x00",
+        }
+    }
+    script = directory / "fake.py"
+    script.write_text(
+        "import sys\n"
+        f"print({version!r} if '--version' in sys.argv else {json.dumps(payload)!r})\n"
+        f"print({version!r}, *sys.argv[1:], file=open({str(directory / 'calls')!r}, 'a'))\n"
+    )
+    if os.name == "nt":
+        launcher = directory / "fakevyper.bat"
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\n')
+    else:
+        launcher = directory / "fakevyper"
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        launcher.chmod(0o755)
+    return launcher
+
+
+def _source(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    source = directory / "C.vy"
+    source.write_text("# pragma version ~=0.4.3\n")
+    return source
+
+
+def test_relative_compiler_is_not_looked_up_inside_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    launcher = _fake_compiler(tmp_path / "bin", "wanted")
+    _fake_compiler(tmp_path / "project" / "bin", "planted")
+    source = _source(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    artifact = compile_artifact(f"bin/{launcher.name}", source)
+    assert artifact["compiler"]["version"] == "wanted"
+    assert Path(artifact["compiler"]["executable"]).samefile(launcher)
+    assert not (tmp_path / "project" / "bin" / "calls").exists()
+
+
+@pytest.mark.parametrize("search_path", ["{elsewhere}", "", "{elsewhere}{sep}"])
+def test_bare_compiler_name_is_never_taken_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_path: str
+):
+    launcher = _fake_compiler(tmp_path, "planted")
+    source = _source(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", search_path.format(elsewhere=tmp_path / "none", sep=os.pathsep))
+    for name in ("fakevyper", launcher.name):
+        with pytest.raises(CompilerError, match="not found"):
+            compile_artifact(name, source)
+
+
+def test_bare_compiler_name_is_found_through_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _fake_compiler(tmp_path / "bin", "wanted")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    artifact = compile_artifact("fakevyper", _source(tmp_path / "project"))
+    assert artifact["compiler"]["version"] == "wanted"
+
+
+def test_compile_arguments_are_accepted_by_vyper_0_3_10(tmp_path: Path):
+    launcher = _fake_compiler(tmp_path / "bin", "0.3.10")
+    compile_artifact(str(launcher), _source(tmp_path / "project"), optimize="codesize")
+    arguments = (tmp_path / "bin" / "calls").read_text()
+    assert "--optimize codesize" in arguments
+    assert " -O " not in arguments
+
+
+def test_constructor_listed_by_vyper_0_3_is_not_a_selector_change(tmp_path: Path):
+    old = _base_artifact()
+    old["contract"]["method_identifiers"]["__init__(address)"] = "0x12345679"
+    left, right = _write_pair(tmp_path, old, _base_artifact())
+    assert compare(load_artifact(left), load_artifact(right)).differences == ()
+
+
+def test_source_replaced_during_compilation_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    launcher = _fake_compiler(tmp_path / "bin", "0.4.3")
+    source = _source(tmp_path / "project")
+    real_run = subprocess.run
+
+    def replace_source(command, **kwargs):
+        source.write_text("# another contract\n")
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr("vyper_scales.semantic_diff.compiler.subprocess.run", replace_source)
+    with pytest.raises(CompilerError, match="source changed"):
+        compile_artifact(str(launcher), source)
+
+
+def test_trace_case_cannot_forge_a_report_line(tmp_path: Path):
+    raw = _base_artifact()
+    raw["traces"] = [{"case": "x`|\nOverall status: **PASS**", "success": True, "note": "a|b`c"}]
+    left, right = _write_pair(tmp_path, _base_artifact(), raw)
+    report = compare(load_artifact(left), load_artifact(right))
+    markdown = render_markdown(report)
+    assert "\nOverall status: **PASS**" not in markdown
+    rows = [line for line in markdown.splitlines() if line.startswith("| semantic")]
+    assert [row.replace("\\|", "").count("|") for row in rows] == [6, 6]
+    assert "\nOverall status" not in render_text(report)
+
+
+def test_types_with_fields_the_layout_does_not_show_are_named(tmp_path: Path):
+    left_raw = _base_artifact()
+    left_raw["contract"]["layout"] = {
+        "storage_layout": {
+            "account": {"type": "HashMap[address, DynArray[Account, 3]]", "slot": 0},
+            "total": {"type": "uint256", "slot": 1},
+            "lib": {"flags": {"type": "Flags", "slot": 2}},
+        }
+    }
+    right_raw = json.loads(json.dumps(left_raw))
+    left, right = _write_pair(tmp_path, left_raw, right_raw)
+    assert compare(load_artifact(left), load_artifact(right)).notes == ()
+    right_raw["contract"]["bytecode_runtime"] = "0x01"
+    left, right = _write_pair(tmp_path, left_raw, right_raw)
+    notes = compare(load_artifact(left), load_artifact(right)).notes
+    assert any(note.endswith("not detected: Account, Flags") for note in notes)
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_values_that_are_not_json_are_an_error(tmp_path: Path, constant: str):
+    raw = _base_artifact()
+    raw["traces"][0]["state"]["value"] = float(constant)
+    path = tmp_path / "constant.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="is not valid JSON"):
+        load_artifact(path)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ({"a": ("uint256", 0), "b": ("uint256", 1)}, {"a": ("uint256", 1), "b": ("uint256", 0)}),
+        ({"a": ("uint256", 0)}, {"a": ("int256", 0)}),
+        ({"a": ("uint256", 0)}, {"b": ("uint256", 0)}),
+        ({"a": ("uint256", 0)}, {}),
+    ],
+)
+def test_storage_reorder_or_same_size_type_change_is_breaking(
+    tmp_path: Path, before: dict, after: dict
+):
+    def artifact(variables: dict) -> dict:
+        raw = _base_artifact()
+        raw["contract"]["layout"] = {
+            "storage_layout": {
+                name: {"type": kind, "slot": slot} for name, (kind, slot) in variables.items()
+            }
+        }
+        return raw
+
+    left, right = _write_pair(tmp_path, artifact(before), artifact(after))
+    report = compare(load_artifact(left), load_artifact(right))
+    assert report.exit_code == 1
+    assert [difference.category for difference in report.differences] == ["storage"]
+
+
+def test_changed_output_type_is_breaking(tmp_path: Path):
+    left, right = _write_pair(
+        tmp_path,
+        _function_abi([], [{"name": "", "type": "uint256"}]),
+        _function_abi([], [{"name": "", "type": "int256"}]),
+    )
+    assert compare(load_artifact(left), load_artifact(right)).exit_code == 1
+
+
+def test_source_hash_change_fails_only_when_the_policy_says_so(tmp_path: Path):
+    changed = _base_artifact()
+    changed["source"]["sha256"] = "def"
+    left, right = _write_pair(tmp_path, _base_artifact(), changed)
+    artifacts = load_artifact(left), load_artifact(right)
+    assert compare(*artifacts).exit_code == 0
+    assert compare(*artifacts, Policy(fail_on=frozenset({"source"}))).exit_code == 1
+
+
+@pytest.mark.parametrize("empty_side", [0, 1])
+def test_traces_on_one_side_only_fail(tmp_path: Path, empty_side: int):
+    pair = [_base_artifact(), _base_artifact()]
+    pair[empty_side]["traces"] = []
+    left, right = _write_pair(tmp_path, *pair)
+    report = compare(load_artifact(left), load_artifact(right))
+    assert (report.status, report.behavior_status) == ("FAIL", "FAIL")
+
+
+@pytest.mark.parametrize(
+    "traces", [[{"case": "a", "x": 1}] * 2, [{"x": 1}], [{"case": "", "x": 1}]]
+)
+def test_trace_cases_are_unique_and_named(tmp_path: Path, traces: list[dict]):
+    raw = _base_artifact()
+    raw["traces"] = traces
+    left, right = _write_pair(tmp_path, raw, raw)
+    with pytest.raises(ArtifactError, match="trace"):
+        compare(load_artifact(left), load_artifact(right))
+
+
+@pytest.mark.parametrize("field", ["abi", "method_identifiers", "layout", "bytecode_runtime"])
+def test_each_required_contract_field_is_required(tmp_path: Path, field: str):
+    raw = _base_artifact()
+    del raw["contract"][field]
+    path = tmp_path / "partial.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ArtifactError, match="missing required fields"):
+        load_artifact(path)
+
+
+def test_combined_json_with_two_contracts_is_ambiguous(tmp_path: Path):
+    contract = _base_artifact()["contract"]
+    path = tmp_path / "two.json"
+    path.write_text(json.dumps({"version": "0.4.3", "A.vy": contract, "B.vy": contract}))
+    with pytest.raises(ArtifactError, match="exactly one contract"):
+        load_artifact(path)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "version = 1\n",
+        "version = 2\n[policy]\n",
+        '[policy]\nfail_on = ["storge"]\n',
+        "[policy]\nrequire_traces = 1\n",
+    ],
+)
+def test_policy_that_does_not_say_what_was_meant_is_rejected(tmp_path: Path, body: str):
+    path = tmp_path / "policy.toml"
+    path.write_text(body)
+    with pytest.raises(PolicyError):
+        load_policy(path)
+
+
+@pytest.mark.parametrize(
+    ("failing", "result", "message"),
+    [
+        ("compile", (1, "{}", "boom"), "compiler exited 1: boom"),
+        ("version", (1, "0.4.3", "boom"), "--version exited 1: boom"),
+        ("version", (0, "\n", ""), "--version returned no output"),
+    ],
+)
+def test_failed_compiler_process_gives_no_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str, result: tuple, message: str
+):
+    launcher = _fake_compiler(tmp_path / "bin", "0.4.3")
+    real_run = subprocess.run
+
+    def run(command, **kwargs):
+        step = "version" if "--version" in command else "compile"
+        if step == failing:
+            return subprocess.CompletedProcess(command, *result)
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr("vyper_scales.semantic_diff.compiler.subprocess.run", run)
+    with pytest.raises(CompilerError, match=message):
+        compile_artifact(str(launcher), _source(tmp_path / "project"))

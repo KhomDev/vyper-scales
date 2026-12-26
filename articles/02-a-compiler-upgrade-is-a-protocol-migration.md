@@ -120,7 +120,9 @@ error:Unauthorized(address)
 
 For functions it compares mutability and output types. For events it also compares which
 inputs are `indexed`. For tuple inputs it recursively canonicalizes component types. A
-renamed input parameter does not matter to the selector; a changed tuple component does.
+renamed input parameter does not matter to the selector, so it is only a note; a changed
+tuple component does. Two parameters of one type that trade places keep the selector and
+change its meaning, so that is an ABI difference.
 An omitted ABI, selector map, storage layout, or runtime bytecode is an error, not an
 empty match. Duplicate ABI signatures are an error.
 
@@ -162,7 +164,8 @@ initialized from scratch. For a proxy, blueprint pattern, migration script, or a
 that preserves storage while code changes, layout drift can be catastrophic.
 
 The diff compares Vyper's `layout` output as structured JSON. A changed slot, offset,
-type, or variable order fails the default policy. Creation bytecode and a recorded
+type, or variable order fails the default policy. The layout names a struct without its
+fields, so reordering fields inside one needs a trace to be caught. Creation bytecode and a recorded
 integrity string are informational unless policy opts in. The absolute compiler path is
 recorded and is not itself a difference; version, EVM version, optimizer, and the
 compiler's own settings are.

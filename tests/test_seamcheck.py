@@ -7,7 +7,8 @@ import pytest
 from vyper_scales.seamcheck.analyzer import analyze
 from vyper_scales.seamcheck.cli import main
 from vyper_scales.seamcheck.manifest import ManifestError, load_manifest
-from vyper_scales.seamcheck.render import render_json
+from vyper_scales.seamcheck.render import render_json, render_markdown, render_text
+from vyper_scales.seamcheck.scanner import _calls_in_source
 
 
 def _project(tmp_path: Path, *, required: str = 'required = ["lossy-output"]') -> Path:
@@ -310,3 +311,266 @@ def test_article_quotes_the_shipped_seamcheck_report(capsys: pytest.CaptureFixtu
     output = capsys.readouterr().out.strip()
     article = (root / "articles" / "01-the-seam-is-the-security-boundary.md").read_text()
     assert output in article
+
+
+def _scan(source: str) -> tuple[list[str], list[str]]:
+    sites, unassessed = _calls_in_source("Router.vy", source)
+    return [f"{site.target}.{site.method}" for site in sites], [call.kind for call in unassessed]
+
+
+@pytest.mark.parametrize(
+    "text_before_the_call",
+    ["'#'", "'\"'", "'''a \" b'''", '"\'"', "'''\n# \"\"\"\n'''"],
+)
+def test_call_after_any_string_literal_is_found(text_before_the_call: str):
+    source = f"def run():\n    return g({text_before_the_call}) + extcall IPool(pool).exchange()\n"
+    assert _scan(source) == (["IPool(pool).exchange"], [])
+
+
+def test_escaped_quotes_in_a_docstring_do_not_hide_the_next_call():
+    source = 'def run():\n    """a \\""" b"""\n    extcall IPool(pool).exchange()\n    x = "c"\n'
+    assert _scan(source) == (["IPool(pool).exchange"], [])
+
+
+def test_targets_with_different_string_keys_are_different_seams():
+    source = (
+        "def run():\n"
+        '    extcall self.pools["a b"].exchange()  # note\n'
+        '    extcall self.pools["ab"].exchange()\n'
+        '    raw_call(self.pools["ab"].address, b"")\n'
+    )
+    assert _scan(source)[0] == [
+        'self.pools["a b"].exchange',
+        'self.pools["ab"].exchange',
+        'self.pools["ab"].address.raw_call',
+    ]
+
+
+def test_source_that_cannot_be_tokenized_is_an_error():
+    with pytest.raises(ManifestError, match="tokenized"):
+        _scan('def run():\n    x = "unterminated\n    extcall IPool(pool).exchange()\n')
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "IPool(self.pool).exchange(1)",
+        "self.pool.exchange(1)",
+        "self.pools[i].exchange(1)",
+        "pool.exchange(1)",
+        "IStack(self.pool).pop()",
+        "IPool(\n        self.pool\n    ).exchange(1)",
+        "(IPool(self.pool)\n        .exchange(1))",
+        "(IPool(self.pool).\n        exchange(1))",
+        "self.pool .exchange(1)",
+    ],
+)
+def test_vyper_0_3_call_without_a_keyword_is_unassessed(call: str):
+    source = f"# @version 0.3.10\ndef run(pool: IPool, i: uint256):\n    x: uint256 = {call}\n"
+    assert _scan(source) == ([], ["keywordless_call"])
+
+
+def test_internal_attribute_calls_are_not_external_calls():
+    source = (
+        "import lib\n"
+        "import a.b as nested\n"
+        "from . import sibling as near, other\n"
+        "from pkg import (\n    grouped,\n    renamed as inner,  # lib2\n)\n"
+        "def run():\n"
+        "    self.step()\n    self .step()\n    (lib\n        .go())\n"
+        "    self.items.append(1)\n"
+        "    lib.go(self.items.pop())\n"
+        "    nested.go()\n    near.deep.go()\n    other.go()\n    grouped.go()\n    inner.go()\n"
+        "    extcall lib.POOL.exchange(lib.quote(self.x.address))\n"
+        "    y: uint256 = staticcall (IPool(lib.pool())).quote()\n"
+    )
+    assert _scan(source) == (["lib.POOL.exchange", "(IPool(lib.pool())).quote"], [])
+
+
+@pytest.mark.parametrize(
+    "builtin",
+    ["send", "raw_create", "create_from_blueprint", "create_minimal_proxy_to", "create_copy_of"],
+)
+def test_builtin_that_sends_or_creates_is_a_call_site(tmp_path: Path, builtin: str):
+    manifest = _project(tmp_path)
+    with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
+        handle.write(f"def pay(to: address):\n    {builtin}(\n        to, 1)\n")
+    report = analyze(load_manifest(manifest))
+    assert report.status == "GAP"
+    assert [f"{site.target}.{site.method}" for site in report.unregistered] == [f"to.{builtin}"]
+
+
+def test_interface_methods_named_like_a_builtin_are_not_builtin_calls():
+    source = (
+        "interface IToken:\n    def send(to: address): nonpayable\n"
+        "    def raw_call(to: address): nonpayable\n"
+        "def run(token: IToken):\n    extcall token.send(self)\n    extcall token.raw_call(self)\n"
+    )
+    assert _scan(source) == (["token.send", "token.raw_call"], [])
+    assert _scan("def run():\n    raw_call\n") == ([], ["raw_call"])
+    assert _scan("def run():\n    send()\n") == ([], ["send"])
+
+
+@pytest.mark.parametrize(
+    "typo", ["contract", "contracts/Valut.vy", "contracts/*.vyy", "seams.toml"]
+)
+def test_source_entry_that_matches_nothing_is_an_error(tmp_path: Path, typo: str):
+    manifest = _project(tmp_path)
+    manifest.write_text(manifest.read_text().replace('["contracts"]', f'["contracts", "{typo}"]'))
+    assert main(["--manifest", str(manifest)]) == 2
+
+
+def test_symlinked_source_directory_is_scanned_and_a_cycle_ends(tmp_path: Path):
+    manifest = _project(tmp_path)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "Hidden.vy").write_text("def run():\n    extcall IPool(self.pool).exchange()\n")
+    (shared / "loop").symlink_to(shared, target_is_directory=True)
+    (tmp_path / "contracts" / "linked").symlink_to(shared, target_is_directory=True)
+    report = analyze(load_manifest(manifest))
+    assert report.status == "GAP"
+    assert [site.path for site in report.unregistered] == ["contracts/linked/Hidden.vy"]
+
+
+def test_dangling_source_symlink_is_an_error(tmp_path: Path):
+    manifest = _project(tmp_path)
+    (tmp_path / "contracts" / "Gone.vy").symlink_to(tmp_path / "missing.vy")
+    with pytest.raises(ManifestError, match="not a readable file"):
+        analyze(load_manifest(manifest))
+
+
+@pytest.mark.parametrize(
+    ("correct", "misspelled"),
+    [
+        ("required =", "requried ="),
+        ("required =", "# required ="),
+        ("covers =", "cover ="),
+        ("[project]", "[project]\nignore_call = []"),
+        ("version = 1", "version = 1\nseam = []"),
+    ],
+)
+def test_misspelled_or_missing_manifest_field_is_an_error(
+    tmp_path: Path, correct: str, misspelled: str
+):
+    manifest = _project(tmp_path)
+    manifest.write_text(manifest.read_text().replace(correct, misspelled))
+    assert main(["--manifest", str(manifest)]) == 2
+
+
+def test_target_and_ignore_patterns_are_case_sensitive_on_every_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("os.path.normcase", str.lower)
+    manifest = _project(tmp_path)
+    original = manifest.read_text()
+    manifest.write_text(original.replace("IPool(pool).exchange", "ipool(*.exchange"))
+    assert analyze(load_manifest(manifest)).status == "ERROR"
+    manifest.write_text(
+        original.replace("[project]", '[project]\nignore_calls = ["contracts/router.vy:*"]')
+    )
+    with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
+        handle.write("def read(feed: address):\n    staticcall IFeed(feed).price()\n")
+    assert analyze(load_manifest(manifest)).status == "GAP"
+
+
+def test_markdown_report_gives_the_reason_for_an_error(tmp_path: Path):
+    manifest = _project(tmp_path)
+    manifest.write_text(manifest.read_text().replace("::test_loss", "::test_gone"))
+    rendered = render_markdown(analyze(load_manifest(manifest)))
+    assert "Overall status: **ERROR**" in rendered
+    assert "evidence test function not found: test_gone" in rendered
+
+
+def test_seam_id_cannot_forge_a_report_line(tmp_path: Path):
+    manifest = _project(tmp_path)
+    forged = 'id = "x\\nOverall status: **PASS**\\n  PASS  y"'
+    manifest.write_text(manifest.read_text().replace('id = "router.pool"', forged))
+    report = analyze(load_manifest(manifest))
+    assert "\nOverall status: **PASS**\n  PASS" not in render_markdown(report)
+    assert "\nOverall status" not in render_text(report)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "error"),
+    [
+        (
+            'caller = "contracts/Router.vy"',
+            'caller = "contracts/Gone.vy"',
+            "caller does not exist: contracts/Gone.vy",
+        ),
+        (
+            'caller = "contracts/Router.vy"',
+            'caller = "contracts/Pool.vy"',
+            "declared call site not found: IPool(pool).exchange",
+        ),
+        (
+            'id = "router.pool"',
+            'id = "router.pool"\ncall_kind = "staticcall"',
+            "declared call site not found: IPool(pool).exchange",
+        ),
+        (
+            'neighbor = "contracts/Pool.vy"',
+            'neighbor = "contracts/Gone.vy"',
+            "neighbor source does not exist: contracts/Gone.vy",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_gone.py::test_loss",
+            "evidence test does not exist: tests/test_gone.py",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_seam.py::test loss",
+            "evidence test selector is invalid: test loss",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_broken.py::test_loss",
+            "evidence test cannot be parsed: tests/test_broken.py:1",
+        ),
+        (
+            "tests/test_seam.py::test_loss",
+            "tests/test_commented.py::test_loss",
+            "evidence test function not found: test_loss",
+        ),
+    ],
+)
+def test_stale_manifest_reference_is_an_error(tmp_path: Path, before: str, after: str, error: str):
+    manifest = _project(tmp_path)
+    (tmp_path / "tests" / "test_broken.py").write_text("def test_loss(:\n")
+    (tmp_path / "tests" / "test_commented.py").write_text("# def test_loss(): pass\n")
+    assert before in manifest.read_text()
+    manifest.write_text(manifest.read_text().replace(before, after))
+    report = analyze(load_manifest(manifest))
+    assert report.exit_code == 2
+    assert error in report.seams[0].errors
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "version = 1\n",
+        "version = 1\nseams = []\n",
+        'version = 2\n[[seams]]\nid = "a"\ncaller = "a.vy"\ntarget = "a.b"\nrequired = []\n',
+        "version = 1\n"
+        + '[[seams]]\nid = "a"\ncaller = "a.vy"\ntarget = "a.b"\nrequired = []\n' * 2,
+    ],
+)
+def test_empty_or_duplicated_manifest_is_rejected(tmp_path: Path, body: str):
+    manifest = tmp_path / "seams.toml"
+    manifest.write_text(body)
+    with pytest.raises(ManifestError):
+        load_manifest(manifest)
+
+
+def test_text_markdown_and_json_name_the_same_problems(tmp_path: Path):
+    manifest = _project(tmp_path)
+    with (tmp_path / "contracts" / "Router.vy").open("a") as handle:
+        handle.write("def more(feed: IFeed):\n    staticcall IFeed(feed).price()\n    raw_call\n")
+    report = analyze(load_manifest(manifest))
+    assert report.exit_code == 3
+    for render in (render_json, render_text, render_markdown):
+        rendered = render(report)
+        for fact in ("UNASSESSED", "router.pool", "IFeed(feed)", "price", "raw_call"):
+            assert fact in rendered, (render.__name__, fact)

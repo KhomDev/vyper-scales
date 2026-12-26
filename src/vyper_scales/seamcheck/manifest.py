@@ -10,6 +10,27 @@ class ManifestError(ValueError):
     pass
 
 
+_TOP_LEVEL = {"version", "project", "seams"}
+_PROJECT_FIELDS = {"sources", "strict_unregistered", "ignore_calls"}
+_SEAM_FIELDS = {
+    "id",
+    "caller",
+    "target",
+    "call_kind",
+    "risk",
+    "rationale",
+    "required",
+    "evidence",
+}
+_EVIDENCE_FIELDS = {"test", "neighbor", "covers", "note"}
+
+
+def _reject_unknown(table: dict[str, object], known: set[str], field: str) -> None:
+    unknown = set(table) - known
+    if unknown:
+        raise ManifestError(f"{field} has unknown fields: {', '.join(sorted(unknown))}")
+
+
 def _strings(value: object, field: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ManifestError(f"{field} must be a list of strings")
@@ -36,10 +57,13 @@ def load_manifest(path: str | Path) -> Manifest:
     if raw.get("version") != 1:
         raise ManifestError("manifest version must be 1")
 
+    _reject_unknown(raw, _TOP_LEVEL, "manifest")
+
     root = manifest_path.parent
     project = raw.get("project", {})
     if not isinstance(project, dict):
         raise ManifestError("[project] must be a table")
+    _reject_unknown(project, _PROJECT_FIELDS, "[project]")
 
     sources_raw = _strings(project.get("sources", ["src"]), "project.sources")
     sources = tuple(_safe_relative(root, value, "project.sources") for value in sources_raw)
@@ -58,6 +82,9 @@ def load_manifest(path: str | Path) -> Manifest:
         field = f"seams[{index}]"
         if not isinstance(item, dict):
             raise ManifestError(f"{field} must be a table")
+        _reject_unknown(item, _SEAM_FIELDS, field)
+        if "required" not in item:
+            raise ManifestError(f"{field} requires a required list, even an empty one")
         seam_id = item.get("id")
         caller = item.get("caller")
         target = item.get("target")
@@ -67,7 +94,7 @@ def load_manifest(path: str | Path) -> Manifest:
             raise ManifestError(f"duplicate seam id: {seam_id}")
         seen.add(seam_id)
         caller = _safe_relative(root, caller, f"{field}.caller")
-        required = _strings(item.get("required", []), f"{field}.required")
+        required = _strings(item["required"], f"{field}.required")
 
         evidence_raw = item.get("evidence", [])
         if not isinstance(evidence_raw, list):
@@ -77,6 +104,7 @@ def load_manifest(path: str | Path) -> Manifest:
             evidence_field = f"{field}.evidence[{evidence_index}]"
             if not isinstance(entry, dict) or not isinstance(entry.get("test"), str):
                 raise ManifestError(f"{evidence_field} requires a test string")
+            _reject_unknown(entry, _EVIDENCE_FIELDS, evidence_field)
             test_path, separator, selector = entry["test"].partition("::")
             test_path = _safe_relative(root, test_path, f"{evidence_field}.test")
             test = test_path + (separator + selector if separator else "")

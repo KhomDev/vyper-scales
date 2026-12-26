@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
+from ..report_output import discard_previous_output, write_or_print
 from .analyzer import analyze
-from .manifest import ManifestError, load_manifest
+from .manifest import load_manifest
 from .render import render_json, render_markdown, render_text
 
 
@@ -23,16 +23,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        discard_previous_output(args.output, [args.manifest])
         report = analyze(load_manifest(args.manifest))
         renderers = {"text": render_text, "json": render_json, "markdown": render_markdown}
         output = renderers[args.format](report)
-        if args.output:
-            path = Path(args.output)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(output, encoding="utf-8")
-        else:
-            print(output, end="")
-    except (OSError, ManifestError) as exc:
+        write_or_print(output, args.output)
+    except Exception as exc:
         print(f"seamcheck: ERROR: {exc}", file=sys.stderr)
         return 2
     return report.exit_code

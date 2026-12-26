@@ -209,7 +209,7 @@ Deployment success is not signature success. The inner wallet still has to retur
 ERC-1271 magic for the intended digest.
 
 The small Vyper router included with this project intentionally does not implement
-ERC-6492. That omission is labeled in its NatSpec. A minimal example should not smuggle a
+ERC-6492 or ERC-7739. A minimal example should not smuggle a
 universal deployment mechanism into code presented as a signature helper.
 
 ## ERC-7739: the same owner should not make every account interchangeable
@@ -218,7 +218,7 @@ Suppose one EOA controls several smart accounts. If each account validates the s
 digest by recovering the same owner, a signature intended for one account can be replayed
 against another unless the application or wallet adds another domain boundary.
 
-[ERC-7739](https://eips.ethereum.org/EIPS/eip-7739) defines a defensive rehashing scheme
+[ERC-7739](https://eips.ethereum.org/EIPS/eip-7739), still a draft in December 2026, defines a defensive rehashing scheme
 for ERC-1271 using nested EIP-712 typed structures. Its purpose is to prevent replay across
 smart accounts while preserving readable typed signing requests.
 

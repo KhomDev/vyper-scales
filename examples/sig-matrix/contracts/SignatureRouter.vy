@@ -33,6 +33,8 @@ def _erc1271(signer: address, digest: bytes32, signature: Signature) -> bool:
         and convert(slice(response, 0, 4), bytes4) == ERC1271_MAGIC
     )
 
+# No ERC-6492 here: its factory call lets the signer choose target and calldata.
+# Keep that and ERC-7739 rehashing in a separate, reviewed validator.
 @external
 @view
 def verify(signer: address, digest: bytes32, signature: Signature) -> bool:
